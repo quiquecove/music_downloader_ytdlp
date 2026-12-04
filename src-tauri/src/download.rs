@@ -1,0 +1,314 @@
+//! Lanza yt-dlp como sidecar y traduce su salida a eventos que entiende el frontend.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_shell::process::{CommandChild, CommandEvent};
+use tauri_plugin_shell::ShellExt;
+
+/// Prefijos que inyectamos en las plantillas de yt-dlp para reconocer nuestras líneas.
+const PROGRESS: &str = "MDL_PROGRESS|";
+const POSTPROCESS: &str = "MDL_POST|";
+const TITLE: &str = "MDL_TITLE|";
+const DONE: &str = "MDL_DONE|";
+
+/// Descargas en curso, por id asignado en el frontend. Sirve para poder cancelarlas.
+#[derive(Default)]
+pub struct Downloads(Mutex<HashMap<u32, CommandChild>>);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AudioFormat {
+    /// El mejor audio disponible, sin recodificar (normalmente Opus o AAC).
+    Best,
+    Mp3,
+    Flac,
+    Wav,
+}
+
+impl AudioFormat {
+    fn as_arg(self) -> &'static str {
+        match self {
+            AudioFormat::Best => "best",
+            AudioFormat::Mp3 => "mp3",
+            AudioFormat::Flac => "flac",
+            AudioFormat::Wav => "wav",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "event", content = "data", rename_all = "camelCase")]
+pub enum DownloadEvent {
+    #[serde(rename_all = "camelCase")]
+    Title { title: String },
+    #[serde(rename_all = "camelCase")]
+    Progress {
+        percent: Option<f64>,
+        downloaded_bytes: Option<f64>,
+        total_bytes: Option<f64>,
+        speed: Option<f64>,
+        eta: Option<f64>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Processing { step: String },
+    #[serde(rename_all = "camelCase")]
+    Finished { path: String },
+    #[serde(rename_all = "camelCase")]
+    Failed { message: String },
+    Cancelled,
+}
+
+/// Carpeta en la que Tauri deja los sidecars (junto al ejecutable, sin el sufijo del target).
+fn sidecar_dir() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    exe.parent()
+        .map(PathBuf::from)
+        .ok_or_else(|| "No se pudo localizar la carpeta del ejecutable".into())
+}
+
+fn sidecar_path(name: &str) -> Result<PathBuf, String> {
+    let file = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    Ok(sidecar_dir()?.join(file))
+}
+
+fn build_args(url: &str, format: AudioFormat, output_dir: &str) -> Result<Vec<String>, String> {
+    let ffmpeg_dir = sidecar_dir()?;
+    let deno = sidecar_path("deno")?;
+
+    let mut args: Vec<String> = vec![
+        // Salida legible línea a línea, aunque --print active el modo silencioso.
+        "--newline".into(),
+        "--progress".into(),
+        "--no-simulate".into(),
+        "--no-playlist".into(),
+        "--no-mtime".into(),
+        // Binarios que viajan con la app.
+        "--ffmpeg-location".into(),
+        ffmpeg_dir.to_string_lossy().into_owned(),
+        "--js-runtimes".into(),
+        format!("deno:{}", deno.to_string_lossy()),
+        // Mejor audio disponible y extracción al formato pedido.
+        "-f".into(),
+        "bestaudio/best".into(),
+        "-x".into(),
+        "--audio-format".into(),
+        format.as_arg().into(),
+        "--embed-metadata".into(),
+        // Destino.
+        "-P".into(),
+        output_dir.into(),
+        "-o".into(),
+        "%(title)s [%(id)s].%(ext)s".into(),
+        // Plantillas para que el backend pueda parsear el progreso.
+        "--progress-template".into(),
+        format!(
+            "download:{PROGRESS}%(progress.downloaded_bytes)s|%(progress.total_bytes)s|\
+             %(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s"
+        ),
+        "--progress-template".into(),
+        format!("postprocess:{POSTPROCESS}%(progress.postprocessor)s"),
+        "--print".into(),
+        format!("before_dl:{TITLE}%(title)s"),
+        "--print".into(),
+        format!("after_move:{DONE}%(filepath)s"),
+    ];
+
+    if format == AudioFormat::Mp3 {
+        // VBR de máxima calidad. En "best" no se recodifica y en FLAC/WAV no aplica.
+        args.extend(["--audio-quality".into(), "0".into()]);
+    }
+
+    args.push("--".into());
+    args.push(url.into());
+    Ok(args)
+}
+
+fn num(value: &str) -> Option<f64> {
+    value.trim().parse::<f64>().ok()
+}
+
+/// Interpreta una línea de stdout de yt-dlp. Devuelve None si no es una de las nuestras.
+pub fn parse_line(line: &str) -> Option<DownloadEvent> {
+    let line = line.trim_end_matches(['\r', '\n']);
+    if let Some(rest) = line.strip_prefix(PROGRESS) {
+        let parts: Vec<&str> = rest.split('|').collect();
+        if parts.len() < 5 {
+            return None;
+        }
+        let downloaded = num(parts[0]);
+        let total = num(parts[1]).or_else(|| num(parts[2]));
+        let percent = match (downloaded, total) {
+            (Some(d), Some(t)) if t > 0.0 => Some((d / t * 100.0).clamp(0.0, 100.0)),
+            _ => None,
+        };
+        return Some(DownloadEvent::Progress {
+            percent,
+            downloaded_bytes: downloaded,
+            total_bytes: total,
+            speed: num(parts[3]),
+            eta: num(parts[4]),
+        });
+    }
+    if let Some(step) = line.strip_prefix(POSTPROCESS) {
+        return Some(DownloadEvent::Processing { step: step.to_string() });
+    }
+    if let Some(title) = line.strip_prefix(TITLE) {
+        return Some(DownloadEvent::Title { title: title.to_string() });
+    }
+    if let Some(path) = line.strip_prefix(DONE) {
+        return Some(DownloadEvent::Finished { path: path.to_string() });
+    }
+    None
+}
+
+#[tauri::command]
+pub fn default_output_dir(app: AppHandle) -> Result<String, String> {
+    let dir = app
+        .path()
+        .audio_dir()
+        .or_else(|_| app.path().download_dir())
+        .or_else(|_| app.path().home_dir())
+        .map_err(|e| e.to_string())?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn start_download(
+    app: AppHandle,
+    downloads: State<'_, Downloads>,
+    id: u32,
+    url: String,
+    format: AudioFormat,
+    output_dir: String,
+    on_event: Channel<DownloadEvent>,
+) -> Result<(), String> {
+    let url = url.trim().to_string();
+    if url.is_empty() {
+        return Err("La URL está vacía".into());
+    }
+
+    let args = build_args(&url, format, &output_dir)?;
+    let (mut rx, child) = app
+        .shell()
+        .sidecar("yt-dlp")
+        .map_err(|e| e.to_string())?
+        .args(args)
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("PYTHONUTF8", "1")
+        .spawn()
+        .map_err(|e| format!("No se pudo arrancar yt-dlp: {e}"))?;
+
+    downloads.0.lock().unwrap().insert(id, child);
+
+    tauri::async_runtime::spawn(async move {
+        let mut last_error: Option<String> = None;
+        let mut finished = false;
+
+        while let Some(event) = rx.recv().await {
+            match event {
+                CommandEvent::Stdout(bytes) => {
+                    let text = String::from_utf8_lossy(&bytes);
+                    for line in text.lines() {
+                        if let Some(ev) = parse_line(line) {
+                            if matches!(ev, DownloadEvent::Finished { .. }) {
+                                finished = true;
+                            }
+                            let _ = on_event.send(ev);
+                        }
+                    }
+                }
+                CommandEvent::Stderr(bytes) => {
+                    let text = String::from_utf8_lossy(&bytes);
+                    for line in text.lines() {
+                        if let Some(msg) = line.strip_prefix("ERROR: ") {
+                            last_error = Some(msg.to_string());
+                        }
+                    }
+                }
+                CommandEvent::Error(err) => last_error = Some(err),
+                CommandEvent::Terminated(status) => {
+                    let was_tracked = app
+                        .state::<Downloads>()
+                        .0
+                        .lock()
+                        .unwrap()
+                        .remove(&id)
+                        .is_some();
+                    let event = if !was_tracked {
+                        // cancel_download ya lo sacó del mapa.
+                        DownloadEvent::Cancelled
+                    } else if status.code == Some(0) && finished {
+                        break;
+                    } else {
+                        DownloadEvent::Failed {
+                            message: last_error.take().unwrap_or_else(|| {
+                                format!("yt-dlp terminó con código {:?}", status.code)
+                            }),
+                        }
+                    };
+                    let _ = on_event.send(event);
+                    break;
+                }
+                _ => {}
+            }
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_download(downloads: State<'_, Downloads>, id: u32) -> Result<(), String> {
+    if let Some(child) = downloads.0.lock().unwrap().remove(&id) {
+        child.kill().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_progress_with_total() {
+        let ev = parse_line("MDL_PROGRESS|500|1000|NA|250.5|2").unwrap();
+        match ev {
+            DownloadEvent::Progress { percent, speed, eta, .. } => {
+                assert_eq!(percent, Some(50.0));
+                assert_eq!(speed, Some(250.5));
+                assert_eq!(eta, Some(2.0));
+            }
+            other => panic!("evento inesperado: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn falls_back_to_estimate_and_handles_na() {
+        match parse_line("MDL_PROGRESS|250|NA|1000.0|NA|NA").unwrap() {
+            DownloadEvent::Progress { percent, speed, eta, .. } => {
+                assert_eq!(percent, Some(25.0));
+                assert_eq!(speed, None);
+                assert_eq!(eta, None);
+            }
+            other => panic!("evento inesperado: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_title_done_and_ignores_noise() {
+        assert!(matches!(
+            parse_line("MDL_TITLE|Canción | con barra"),
+            Some(DownloadEvent::Title { title }) if title == "Canción | con barra"
+        ));
+        assert!(matches!(
+            parse_line("MDL_DONE|/música/a.opus\r"),
+            Some(DownloadEvent::Finished { path }) if path == "/música/a.opus"
+        ));
+        assert!(parse_line("[youtube] Extracting URL").is_none());
+    }
+}
