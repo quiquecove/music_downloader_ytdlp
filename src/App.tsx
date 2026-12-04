@@ -12,7 +12,14 @@ import {
   reduce,
   startDownload,
 } from "./downloads";
+import { Theme, applyTheme, loadTheme } from "./theme";
 import "./App.css";
+
+const THEMES: { value: Theme; label: string }[] = [
+  { value: "system", label: "Sistema" },
+  { value: "light", label: "Claro" },
+  { value: "dark", label: "Oscuro" },
+];
 
 const STATUS_LABEL: Record<Download["status"], string> = {
   starting: "Preparando…",
@@ -28,7 +35,10 @@ function App() {
   const [format, setFormat] = useState<AudioFormat>("best");
   const [outputDir, setOutputDir] = useState("");
   const [downloads, setDownloads] = useState<Download[]>([]);
+  const [theme, setTheme] = useState<Theme>(loadTheme);
   const nextId = useRef(1);
+
+  useEffect(() => applyTheme(theme), [theme]);
 
   useEffect(() => {
     defaultOutputDir().then(setOutputDir).catch(() => setOutputDir(""));
@@ -77,8 +87,23 @@ function App() {
   return (
     <main className="app">
       <header>
-        <h1>Music Downloader</h1>
-        <p className="subtitle">Pega un enlace de YouTube, SoundCloud o cualquier web compatible con yt-dlp.</p>
+        <div>
+          <h1>Music Downloader</h1>
+          <p className="subtitle">Pega un enlace de YouTube, SoundCloud o cualquier web compatible con yt-dlp.</p>
+        </div>
+        <div className="theme" role="group" aria-label="Tema">
+          {THEMES.map((t) => (
+            <button
+              key={t.value}
+              type="button"
+              className={theme === t.value ? "selected" : ""}
+              aria-pressed={theme === t.value}
+              onClick={() => setTheme(t.value)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
       </header>
 
       <form className="card form" onSubmit={submit}>

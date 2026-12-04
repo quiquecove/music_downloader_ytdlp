@@ -8,15 +8,27 @@
   --muted: #6b6b76;
   --card: #ffffff;
   --border: #e3e3e8;
+  color-scheme: light;
+}
+
+/* Oscuro: si el usuario lo elige, o si sigue al sistema y el sistema está en oscuro. */
+:root[data-theme="dark"] {
+  color: #f2f2f4;
+  background: #151518;
+  --muted: #9c9ca6;
+  --card: #1f1f24;
+  --border: #2e2e35;
+  color-scheme: dark;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     color: #f2f2f4;
     background: #151518;
     --muted: #9c9ca6;
     --card: #1f1f24;
     --border: #2e2e35;
+    color-scheme: dark;
   }
 }
 
@@ -97,7 +109,8 @@ button {
 }
 
 select option {
-  color: #1d1d1f;
+  color: inherit;
+  background: var(--card);
 }
 
 .url {
@@ -216,4 +229,39 @@ button.secondary {
   color: #d93025;
   font-size: 0.85rem;
   word-break: break-word;
+}
+
+header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.theme {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.theme button {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+  padding: 6px 10px;
+  font-size: 0.85rem;
+}
+
+.theme button.selected {
+  background: var(--accent);
+  color: #fff;
+}
+
+input::placeholder {
+  color: var(--muted);
+  opacity: 0.7;
 }
