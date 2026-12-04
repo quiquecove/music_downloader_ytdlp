@@ -14,7 +14,7 @@ Stack: [Tauri 2](https://v2.tauri.app) + React + TypeScript. La app lleva dentro
 
 ## Requisitos
 
-- Node.js 20 o superior
+- Node.js 22.12 o superior (Vite 8 no funciona con versiones anteriores)
 - Rust estable (`rustup`)
 - Las [dependencias de sistema de Tauri](https://v2.tauri.app/start/prerequisites/) para tu SO
   (en Windows, WebView2 y las Build Tools de Visual Studio; en macOS, Xcode Command Line Tools)
