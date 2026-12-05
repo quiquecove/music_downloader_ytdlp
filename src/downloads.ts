@@ -3,9 +3,9 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 export type AudioFormat = "best" | "mp3" | "flac" | "wav";
 
 export const FORMATS: { value: AudioFormat; label: string; hint: string }[] = [
-  { value: "best", label: "Original (máxima calidad)", hint: "Sin recodificar. Normalmente Opus o AAC." },
-  { value: "flac", label: "FLAC", hint: "Sin pérdida respecto al original, pero no mejora el sonido." },
-  { value: "wav", label: "WAV", hint: "Sin comprimir. Archivos muy grandes." },
+  { value: "best", label: "Original (máxima calidad)", hint: "Sin recodificar. Normalmente Opus o AAC. Con portada y metadatos." },
+  { value: "flac", label: "FLAC", hint: "Sin pérdida respecto al original, con portada. No mejora el sonido." },
+  { value: "wav", label: "WAV", hint: "Sin comprimir y sin portada (WAV no la admite). Mejor FLAC." },
   { value: "mp3", label: "MP3 (VBR máx.)", hint: "Máxima compatibilidad. Recodifica con pérdida." },
 ];
 
