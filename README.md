@@ -34,23 +34,40 @@ target (`npm run sidecars -- aarch64-apple-darwin`), y para actualizar los binar
 
 Para generar el instalador: `npm run tauri build`.
 
-## Formatos de audio
+## Presets de formato
 
-- **Original (máxima calidad)**: guarda el mejor audio que ofrece la web sin recodificar.
-  En YouTube suele ser Opus (~160 kbps) o AAC.
-- **FLAC / WAV**: conversión sin pérdida *respecto al original*. Útil por compatibilidad,
-  pero no mejora el sonido si la fuente es con pérdida.
-- **MP3**: VBR de máxima calidad, para reproductores antiguos.
+- **Máxima calidad · original**: el mejor audio que da la web, sin recodificar. En YouTube
+  suele ser Opus (~160 kbps) o AAC.
+- **Apple Music · ALAC**: sin pérdida en `.m4a`; Apple Music, el Finder y el iPhone lo leen
+  con su portada.
+- **Álbum para CD · FLAC**: sin pérdida, con portada y número de pista (Apple Music no lee FLAC).
+- **Coche y móvil · MP3**: VBR de máxima calidad, compatible con todo.
+- **WAV**: sin comprimir y sin portada (el formato no la admite).
+
+Convertir a un formato sin pérdida no mejora el sonido si la fuente es con pérdida.
+
+Todas las descargas llevan portada cuadrada, título limpio (sin "(Official Video)" y
+similares) y se nombran "Artista - Título". Las playlists se guardan numeradas en su carpeta.
+
+## Otras funciones
+
+- **Cookies del navegador**: para contenido que pide sesión, como YouTube Music Premium.
+- **Historial**: buscador de lo descargado y aviso si vuelves a bajar algo.
+- **Cola persistente**: si cierras la app a medias, la cola se retoma al abrirla.
+- **Actualizar yt-dlp** desde el pie de la ventana, sin reinstalar la app.
 
 ## Estructura
 
 ```
 src/                   Frontend React
   App.tsx              Interfaz
-  downloads.ts         Tipos, llamadas al backend y reducer de eventos
+  downloads.ts         Tipos, presets, llamadas al backend y reducer de eventos
+  history.ts           Historial y detección de duplicados
+  settings.ts          Preferencias que se recuerdan entre sesiones
 src-tauri/src/
   download.rs          Lanza yt-dlp, parsea su progreso y lo envía por un Channel
   resolve.rs           Detecta si una URL es canción o playlist (yt-dlp --flat-playlist -J)
+  updater.rs           Actualiza yt-dlp en la carpeta de datos de la app
 scripts/
   fetch-sidecars.mjs   Descarga los binarios por plataforma
 ```
@@ -59,7 +76,7 @@ scripts/
 
 1. ✅ Prototipo: una URL, barra de progreso real, cancelar
 2. ✅ Cola de descargas (paralelo configurable, reintentar, cancelar) y playlists numeradas en su carpeta
-3. Presets (MP3 simple, CD), carátula incrustada, cookies de navegador
+3. ✅ Presets, ALAC, títulos limpios, historial, cookies, notificaciones y actualizar yt-dlp
 4. Instaladores para macOS, Windows y Linux con GitHub Actions y actualización automática de yt-dlp
 5. (Opcional) Vídeo: MP4 y 4K con subtítulos
 

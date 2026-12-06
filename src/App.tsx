@@ -1,9 +1,12 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import {
   AudioFormat,
+  BROWSERS,
   Download,
+  YtdlpInfo,
   FORMATS,
   Resolved,
   cancelDownload,
@@ -11,14 +14,19 @@ import {
   formatBytes,
   formatEta,
   isActive,
+  loadQueue,
   newDownload,
   playlistFolder,
   reduce,
   requeue,
   resolveUrl,
+  saveQueue,
   startDownload,
+  updateYtdlp,
+  ytdlpVersion,
 } from "./downloads";
 import { HistoryEntry, addEntry, findByUrl, formatDate, loadHistory, mediaKey, saveHistory } from "./history";
+import { loadSettings, saveSettings } from "./settings";
 import { Theme, applyTheme, loadTheme } from "./theme";
 import "./App.css";
 
@@ -38,23 +46,37 @@ const STATUS_LABEL: Record<Download["status"], string> = {
   cancelled: "Cancelado",
 };
 
-const CONCURRENCY_KEY = "concurrency";
+const saved = loadSettings();
+const restoredQueue = loadQueue();
 
-function loadConcurrency(): number {
-  const n = Number(localStorage.getItem(CONCURRENCY_KEY));
-  return n >= 1 && n <= 5 ? n : 3;
+async function notify(title: string, body: string) {
+  try {
+    let granted = await isPermissionGranted();
+    if (!granted) granted = (await requestPermission()) === "granted";
+    if (granted) sendNotification({ title, body });
+  } catch {
+    // Sin permiso o sin soporte: la notificación es opcional.
+  }
 }
 
-type PendingPlaylist = Extract<Resolved, { kind: "playlist" }> & { format: AudioFormat; outputDir: string };
+type PendingPlaylist = Extract<Resolved, { kind: "playlist" }> & {
+  format: AudioFormat;
+  outputDir: string;
+  cookies: string;
+};
 type PendingSingle = { download: Download; previous: HistoryEntry };
 
 function App() {
   const [url, setUrl] = useState("");
-  const [format, setFormat] = useState<AudioFormat>("best");
-  const [outputDir, setOutputDir] = useState("");
-  const [downloads, setDownloads] = useState<Download[]>([]);
+  const [format, setFormat] = useState<AudioFormat>(saved.format ?? "best");
+  const [outputDir, setOutputDir] = useState(saved.outputDir ?? "");
+  const [cookies, setCookies] = useState(saved.cookies ?? "");
+  const [downloads, setDownloads] = useState<Download[]>(restoredQueue);
+  const [ytdlp, setYtdlp] = useState<YtdlpInfo | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(loadTheme);
-  const [concurrency, setConcurrency] = useState(loadConcurrency);
+  const [concurrency, setConcurrency] = useState(saved.concurrency ?? 3);
   const [resolving, setResolving] = useState(false);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingPlaylist | null>(null);
@@ -63,7 +85,8 @@ function App() {
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
   const [view, setView] = useState<"queue" | "history">("queue");
   const [historyQuery, setHistoryQuery] = useState("");
-  const nextId = useRef(1);
+  const nextId = useRef(Math.max(0, ...restoredQueue.map((d) => d.id)) + 1);
+  const batch = useRef({ done: 0, failed: 0 });
   const started = useRef(new Set<number>());
 
   useEffect(() => saveHistory(history), [history]);
@@ -82,13 +105,43 @@ function App() {
   }
 
   useEffect(() => applyTheme(theme), [theme]);
-  useEffect(() => localStorage.setItem(CONCURRENCY_KEY, String(concurrency)), [concurrency]);
+  useEffect(() => saveSettings({ format, outputDir, cookies, concurrency }), [format, outputDir, cookies, concurrency]);
+  useEffect(() => saveQueue(downloads), [downloads]);
 
   useEffect(() => {
-    defaultOutputDir()
-      .then(setOutputDir)
-      .catch(() => setOutputDir(""));
+    if (!outputDir) {
+      defaultOutputDir()
+        .then(setOutputDir)
+        .catch(() => setOutputDir(""));
+    }
+    ytdlpVersion()
+      .then(setYtdlp)
+      .catch(() => setYtdlp(null));
   }, []);
+
+  // Aviso del sistema cuando se vacía la cola, con el resumen de lo que se ha hecho.
+  const busy = downloads.some((d) => d.status === "queued" || isActive(d));
+  useEffect(() => {
+    const { done, failed } = batch.current;
+    if (busy || done + failed === 0) return;
+    batch.current = { done: 0, failed: 0 };
+    const parts = [done && `${done} completada${done === 1 ? "" : "s"}`, failed && `${failed} con error`];
+    notify("Descargas terminadas", parts.filter(Boolean).join(" · "));
+  }, [busy]);
+
+  async function checkUpdate() {
+    setUpdating(true);
+    setUpdateMessage(null);
+    try {
+      const result = await updateYtdlp();
+      setUpdateMessage(result.changed ? `Actualizado a ${result.version}` : "Ya tienes la última versión");
+      setYtdlp(await ytdlpVersion());
+    } catch (err) {
+      setUpdateMessage(String(err));
+    } finally {
+      setUpdating(false);
+    }
+  }
 
   const update = (id: number, fn: (d: Download) => Download) =>
     setDownloads((list) => list.map((d) => (d.id === id ? fn(d) : d)));
@@ -107,7 +160,11 @@ function App() {
       startDownload(d, (ev) => {
         update(d.id, (cur) => reduce(cur, ev));
         if (ev.event === "title") d.title = ev.data.title;
-        if (ev.event === "finished") remember(d, ev.data.path);
+        if (ev.event === "finished") {
+          batch.current.done++;
+          remember(d, ev.data.path);
+        }
+        if (ev.event === "failed") batch.current.failed++;
       }).catch((err) => update(d.id, (cur) => ({ ...cur, status: "error", error: String(err) })));
     }
   }, [downloads, concurrency]);
@@ -136,14 +193,20 @@ function App() {
     setResolving(true);
     setResolveError(null);
     try {
-      const info = await resolveUrl(target);
+      const info = await resolveUrl(target, cookies);
       if (info.kind === "single") {
-        const download = newDownload(nextId.current++, { url: info.url, title: info.title, format, outputDir });
+        const download = newDownload(nextId.current++, {
+          url: info.url,
+          title: info.title,
+          format,
+          outputDir,
+          cookies,
+        });
         const previous = findByUrl(history, info.url);
         if (previous) setPendingSingle({ download, previous });
         else enqueue([download]);
       } else {
-        setPending({ ...info, format, outputDir });
+        setPending({ ...info, format, outputDir, cookies });
       }
       setUrl("");
     } catch (err) {
@@ -164,6 +227,7 @@ function App() {
           title: entry.title,
           format: pending.format,
           outputDir: pending.outputDir,
+          cookies: pending.cookies,
           playlist: folder,
           index: entry.index,
           album,
@@ -196,7 +260,9 @@ function App() {
   }
 
   function redownload(entry: HistoryEntry) {
-    enqueue([newDownload(nextId.current++, { url: entry.url, title: entry.title, format: entry.format, outputDir })]);
+    enqueue([
+      newDownload(nextId.current++, { url: entry.url, title: entry.title, format: entry.format, outputDir, cookies }),
+    ]);
   }
 
   async function reveal(path: string) {
@@ -259,13 +325,28 @@ function App() {
           onChange={(e) => setUrl(e.currentTarget.value)}
           autoFocus
         />
+        <div className="presets" role="radiogroup" aria-label="Preset">
+          {FORMATS.map((f) => (
+            <button
+              key={f.value}
+              type="button"
+              role="radio"
+              aria-checked={format === f.value}
+              className={format === f.value ? "selected" : ""}
+              onClick={() => setFormat(f.value)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+        {formatHint && <p className="hint">{formatHint}</p>}
         <div className="row">
           <label>
-            Formato
-            <select value={format} onChange={(e) => setFormat(e.currentTarget.value as AudioFormat)}>
-              {FORMATS.map((f) => (
-                <option key={f.value} value={f.value}>
-                  {f.label}
+            Cookies del navegador
+            <select value={cookies} onChange={(e) => setCookies(e.currentTarget.value)}>
+              {BROWSERS.map((b) => (
+                <option key={b.value} value={b.value}>
+                  {b.label}
                 </option>
               ))}
             </select>
@@ -280,7 +361,15 @@ function App() {
             </div>
           </label>
         </div>
-        {formatHint && <p className="hint">{formatHint}</p>}
+        {cookies && (
+          <p className="hint">
+            Usa tu sesión de {BROWSERS.find((b) => b.value === cookies)?.label} (por ejemplo, para YouTube Music
+            Premium).
+            {cookies === "safari" &&
+              " En Mac, Safari exige dar a la app «Acceso total al disco» en Ajustes › Privacidad."}
+            {cookies !== "safari" && cookies !== "firefox" && " En Mac te pedirá permiso del llavero la primera vez."}
+          </p>
+        )}
         <button type="submit" disabled={!url.trim() || !outputDir || resolving}>
           {resolving ? "Analizando enlace…" : "Añadir a la cola"}
         </button>
@@ -491,6 +580,22 @@ function App() {
           ))}
         </section>
       )}
+
+      <footer className="footer meta">
+        <span>
+          yt-dlp {ytdlp ? ytdlp.version : "…"}
+          {ytdlp?.updated && " (actualizado desde la app)"}
+        </span>
+        <button
+          className="secondary"
+          onClick={checkUpdate}
+          disabled={updating || busy}
+          title={busy ? "Espera a que terminen las descargas" : undefined}
+        >
+          {updating ? "Buscando…" : "Buscar actualización"}
+        </button>
+        {updateMessage && <span>{updateMessage}</span>}
+      </footer>
     </main>
   );
 }

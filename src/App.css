@@ -348,3 +348,40 @@ label.check {
 label.check input {
   accent-color: var(--accent);
 }
+
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.presets button {
+  background: transparent;
+  color: inherit;
+  border-color: var(--border);
+  font-weight: 500;
+  font-size: 0.9rem;
+  padding: 6px 12px;
+  border-radius: 999px;
+}
+
+.presets button.selected {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.footer button {
+  padding: 3px 10px;
+  font-size: 0.8rem;
+}

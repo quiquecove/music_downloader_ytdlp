@@ -1,16 +1,46 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
-export type AudioFormat = "best" | "mp3" | "flac" | "wav";
+export type AudioFormat = "best" | "alac" | "flac" | "mp3" | "wav";
 
+/** Presets de un clic. Cada uno fija el formato de salida. */
 export const FORMATS: { value: AudioFormat; label: string; hint: string }[] = [
   {
     value: "best",
-    label: "Original (máxima calidad)",
-    hint: "Sin recodificar. Normalmente Opus o AAC. Con portada y metadatos.",
+    label: "Máxima calidad · original",
+    hint: "El audio tal cual lo da la web, sin recodificar (Opus o AAC). Con portada y metadatos.",
   },
-  { value: "flac", label: "FLAC", hint: "Sin pérdida respecto al original, con portada. No mejora el sonido." },
-  { value: "wav", label: "WAV", hint: "Sin comprimir y sin portada (WAV no la admite). Mejor FLAC." },
-  { value: "mp3", label: "MP3 (VBR máx.)", hint: "Máxima compatibilidad. Recodifica con pérdida." },
+  {
+    value: "alac",
+    label: "Apple Music · ALAC",
+    hint: "Sin pérdida (.m4a). Apple Music, el Finder y el iPhone lo leen con su portada.",
+  },
+  {
+    value: "flac",
+    label: "Álbum para CD · FLAC",
+    hint: "Sin pérdida, con portada y número de pista. Apple Music y el Finder no lo leen.",
+  },
+  {
+    value: "mp3",
+    label: "Coche y móvil · MP3",
+    hint: "VBR de máxima calidad. Funciona en cualquier reproductor, también en radios de coche.",
+  },
+  {
+    value: "wav",
+    label: "WAV sin comprimir",
+    hint: "Sin portada ni metadatos fiables (WAV no los admite). Mejor FLAC.",
+  },
+];
+
+export const BROWSERS: { value: string; label: string }[] = [
+  { value: "", label: "Ninguno" },
+  { value: "firefox", label: "Firefox" },
+  { value: "chrome", label: "Chrome" },
+  { value: "safari", label: "Safari" },
+  { value: "edge", label: "Edge" },
+  { value: "brave", label: "Brave" },
+  { value: "opera", label: "Opera" },
+  { value: "vivaldi", label: "Vivaldi" },
+  { value: "chromium", label: "Chromium" },
 ];
 
 /** Eventos que emite el backend de Rust (ver src-tauri/src/download.rs). */
@@ -44,6 +74,8 @@ export interface Download {
   index: number | null;
   /** La playlist es un álbum: los archivos se nombran solo "NN - Título". */
   album: boolean;
+  /** Navegador del que leer cookies ("" = ninguno). */
+  cookies: string;
   title: string | null;
   status: DownloadStatus;
   percent: number | null;
@@ -66,6 +98,7 @@ export function startDownload(d: Download, onEvent: (e: DownloadEvent) => void):
     url: d.url,
     format: d.format,
     target: { outputDir: d.outputDir, subfolder: d.playlist, index: d.index, album: d.album },
+    cookiesBrowser: d.cookies || null,
     onEvent: channel,
   });
 }
@@ -82,13 +115,13 @@ export type Resolved =
   | { kind: "playlist"; title: string | null; entries: PlaylistEntry[] };
 
 /** Pregunta a yt-dlp si la URL es una canción o una playlist, sin descargar nada. */
-export function resolveUrl(url: string): Promise<Resolved> {
-  return invoke<Resolved>("resolve_url", { url });
+export function resolveUrl(url: string, cookies: string): Promise<Resolved> {
+  return invoke<Resolved>("resolve_url", { url, cookiesBrowser: cookies || null });
 }
 
 export function newDownload(
   id: number,
-  fields: Pick<Download, "url" | "format" | "outputDir"> &
+  fields: Pick<Download, "url" | "format" | "outputDir" | "cookies"> &
     Partial<Pick<Download, "playlist" | "index" | "title" | "album">>,
 ): Download {
   return {
@@ -162,4 +195,37 @@ export function playlistFolder(title: string | null): { folder: string; album: b
   const name = (title ?? "").trim() || "Playlist";
   const match = name.match(/^(?:album|álbum)\s*-\s*(.+)$/i);
   return match ? { folder: match[1].trim(), album: true } : { folder: name, album: false };
+}
+
+export interface YtdlpInfo {
+  version: string;
+  updated: boolean;
+}
+
+export function ytdlpVersion(): Promise<YtdlpInfo> {
+  return invoke<YtdlpInfo>("ytdlp_version");
+}
+
+export function updateYtdlp(): Promise<{ version: string; changed: boolean }> {
+  return invoke("update_ytdlp");
+}
+
+const QUEUE_KEY = "queue";
+
+/** Guarda lo pendiente de la cola para retomarlo si se cierra la app. */
+export function saveQueue(list: Download[]) {
+  const pending = list.filter((d) => d.status !== "done");
+  if (pending.length === 0) localStorage.removeItem(QUEUE_KEY);
+  else localStorage.setItem(QUEUE_KEY, JSON.stringify(pending));
+}
+
+/** Lo que estaba descargándose al cerrar vuelve a la cola (yt-dlp retoma los .part). */
+export function loadQueue(): Download[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(QUEUE_KEY) ?? "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw.map((d: Download) => (isActive(d) ? requeue(d) : d));
+  } catch {
+    return [];
+  }
 }
