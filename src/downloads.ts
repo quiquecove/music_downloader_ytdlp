@@ -3,7 +3,11 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 export type AudioFormat = "best" | "mp3" | "flac" | "wav";
 
 export const FORMATS: { value: AudioFormat; label: string; hint: string }[] = [
-  { value: "best", label: "Original (máxima calidad)", hint: "Sin recodificar. Normalmente Opus o AAC. Con portada y metadatos." },
+  {
+    value: "best",
+    label: "Original (máxima calidad)",
+    hint: "Sin recodificar. Normalmente Opus o AAC. Con portada y metadatos.",
+  },
   { value: "flac", label: "FLAC", hint: "Sin pérdida respecto al original, con portada. No mejora el sonido." },
   { value: "wav", label: "WAV", hint: "Sin comprimir y sin portada (WAV no la admite). Mejor FLAC." },
   { value: "mp3", label: "MP3 (VBR máx.)", hint: "Máxima compatibilidad. Recodifica con pérdida." },
@@ -38,6 +42,8 @@ export interface Download {
   playlist: string | null;
   /** Posición en la playlist, para numerar los archivos. */
   index: number | null;
+  /** La playlist es un álbum: los archivos se nombran solo "NN - Título". */
+  album: boolean;
   title: string | null;
   status: DownloadStatus;
   percent: number | null;
@@ -59,7 +65,7 @@ export function startDownload(d: Download, onEvent: (e: DownloadEvent) => void):
     id: d.id,
     url: d.url,
     format: d.format,
-    target: { outputDir: d.outputDir, subfolder: d.playlist, index: d.index },
+    target: { outputDir: d.outputDir, subfolder: d.playlist, index: d.index, album: d.album },
     onEvent: channel,
   });
 }
@@ -82,11 +88,13 @@ export function resolveUrl(url: string): Promise<Resolved> {
 
 export function newDownload(
   id: number,
-  fields: Pick<Download, "url" | "format" | "outputDir"> & Partial<Pick<Download, "playlist" | "index" | "title">>,
+  fields: Pick<Download, "url" | "format" | "outputDir"> &
+    Partial<Pick<Download, "playlist" | "index" | "title" | "album">>,
 ): Download {
   return {
     playlist: null,
     index: null,
+    album: false,
     title: null,
     ...fields,
     id,
@@ -105,7 +113,8 @@ export function requeue(d: Download): Download {
   return { ...d, status: "queued", percent: null, speed: null, eta: null, step: null, path: null, error: null };
 }
 
-export const isActive = (d: Download) => d.status === "starting" || d.status === "downloading" || d.status === "processing";
+export const isActive = (d: Download) =>
+  d.status === "starting" || d.status === "downloading" || d.status === "processing";
 
 export function cancelDownload(id: number): Promise<void> {
   return invoke("cancel_download", { id });
@@ -146,4 +155,11 @@ export function formatEta(seconds: number | null): string {
   if (seconds == null) return "";
   const s = Math.round(seconds);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** YouTube Music llama a las playlists de álbum "Album - Nombre". */
+export function playlistFolder(title: string | null): { folder: string; album: boolean } {
+  const name = (title ?? "").trim() || "Playlist";
+  const match = name.match(/^(?:album|álbum)\s*-\s*(.+)$/i);
+  return match ? { folder: match[1].trim(), album: true } : { folder: name, album: false };
 }
