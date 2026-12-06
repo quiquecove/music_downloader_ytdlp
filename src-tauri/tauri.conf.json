@@ -38,6 +38,10 @@
       "binaries/ffmpeg",
       "binaries/ffprobe",
       "binaries/deno"
-    ]
+    ],
+    "macOS": {
+      "signingIdentity": "-"
+    },
+    "shortDescription": "Descarga música con yt-dlp"
   }
 }
