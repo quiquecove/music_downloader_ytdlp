@@ -32,7 +32,25 @@ target (`npm run sidecars -- aarch64-apple-darwin`), y para actualizar los binar
 `--force`. Si ya tienes ffmpeg instalado, puedes reutilizarlo con
 `FFMPEG_DIR=/ruta/a/ffmpeg npm run sidecars`.
 
-Para generar el instalador: `npm run tauri build`.
+Para generar el instalador en tu equipo: `npm run tauri build`.
+
+## Instaladores automáticos
+
+GitHub Actions (`.github/workflows/build.yml`) compila la app en macOS (Apple Silicon e
+Intel), Windows y Linux en cada PR y en `main`, y deja los instaladores como artefactos del
+run durante 14 días.
+
+Para publicar una versión:
+
+1. Sube la versión en `src-tauri/tauri.conf.json` y `package.json` (p. ej. `0.2.0`).
+2. Crea y sube la etiqueta: `git tag v0.2.0 && git push origin v0.2.0`.
+3. Cuando termine el workflow, en GitHub › Releases aparece un borrador con el `.dmg`, el
+   `.exe`/`.msi`, el `.AppImage` y el `.deb`. Revísalo y pulsa «Publish».
+
+La app no está firmada con un certificado de Apple ni de Microsoft, así que la primera vez:
+
+- **macOS**: clic derecho sobre la app › Abrir (o `xattr -dr com.apple.quarantine "/Applications/Music Downloader.app"`).
+- **Windows**: en el aviso de SmartScreen, «Más información» › «Ejecutar de todas formas».
 
 ## Presets de formato
 
