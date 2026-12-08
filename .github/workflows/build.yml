@@ -119,6 +119,11 @@ jobs:
       - name: Tamaño de los sidecars
         shell: bash
         run: ls -la src-tauri/binaries/
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prueba del ffmpeg mínimo con yt-dlp (los cinco presets)
+        run: python tests/smoke_ffmpeg.py ${{ matrix.target }}
 
       - name: Compilar y publicar borrador de release
         if: startsWith(github.ref, 'refs/tags/v')
