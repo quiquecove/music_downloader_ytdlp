@@ -32,6 +32,15 @@ target (`npm run sidecars -- aarch64-apple-darwin`), y para actualizar los binar
 `--force`. Si ya tienes ffmpeg instalado, puedes reutilizarlo con
 `FFMPEG_DIR=/ruta/a/ffmpeg npm run sidecars`.
 
+Por defecto se descargan builds completas de ffmpeg (~180 MB cada binario). Los
+instaladores usan en cambio un ffmpeg mínimo, con solo lo que necesita la app (audio y
+portadas), que ocupa unos 5 MB. Para usarlo también en desarrollo:
+
+```bash
+scripts/build-ffmpeg.sh <target-triple> ffmpeg-min   # requiere nasm y un compilador de C
+FFMPEG_DIR=ffmpeg-min npm run sidecars -- --force
+```
+
 Para generar el instalador en tu equipo: `npm run tauri build`.
 
 ## Instaladores automáticos
