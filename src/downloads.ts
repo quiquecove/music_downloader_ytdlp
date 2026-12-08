@@ -77,6 +77,9 @@ export interface Download {
   /** Navegador del que leer cookies ("" = ninguno). */
   cookies: string;
   title: string | null;
+  /** Miniatura y artista que dio la vista previa (opcionales: las colas antiguas no los tienen). */
+  thumbnail?: string | null;
+  artist?: string | null;
   status: DownloadStatus;
   percent: number | null;
   speed: number | null;
@@ -108,11 +111,20 @@ export interface PlaylistEntry {
   title: string | null;
   index: number;
   duration: number | null;
+  artist: string | null;
+  thumbnail: string | null;
 }
 
 export type Resolved =
-  | { kind: "single"; url: string; title: string | null; duration: number | null }
-  | { kind: "playlist"; title: string | null; entries: PlaylistEntry[] };
+  | {
+      kind: "single";
+      url: string;
+      title: string | null;
+      duration: number | null;
+      artist: string | null;
+      thumbnail: string | null;
+    }
+  | { kind: "playlist"; title: string | null; thumbnail: string | null; entries: PlaylistEntry[] };
 
 /** Pregunta a yt-dlp si la URL es una canción o una playlist, sin descargar nada. */
 export function resolveUrl(url: string, cookies: string): Promise<Resolved> {
@@ -122,7 +134,7 @@ export function resolveUrl(url: string, cookies: string): Promise<Resolved> {
 export function newDownload(
   id: number,
   fields: Pick<Download, "url" | "format" | "outputDir" | "cookies"> &
-    Partial<Pick<Download, "playlist" | "index" | "title" | "album">>,
+    Partial<Pick<Download, "playlist" | "index" | "title" | "album" | "thumbnail" | "artist">>,
 ): Download {
   return {
     playlist: null,
@@ -184,10 +196,12 @@ export function formatBytes(bytes: number | null): string {
   return `${bytes.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
+/** Segundos como "m:ss" o "h:mm:ss". */
 export function formatEta(seconds: number | null): string {
   if (seconds == null) return "";
   const s = Math.round(seconds);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  const mmss = `${Math.floor((s % 3600) / 60)}:${String(s % 60).padStart(2, "0")}`;
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${mmss.padStart(5, "0")}` : mmss;
 }
 
 /** YouTube Music llama a las playlists de álbum "Album - Nombre". */

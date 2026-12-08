@@ -6,6 +6,8 @@ export interface Settings {
   outputDir: string;
   cookies: string;
   concurrency: number;
+  /** Ofrecer los enlaces que se copian en el portapapeles. */
+  watchClipboard: boolean;
 }
 
 const KEY = "settings";
@@ -21,6 +23,7 @@ export function loadSettings(): Partial<Settings> {
     if (Number.isInteger(raw.concurrency) && raw.concurrency >= 1 && raw.concurrency <= 5) {
       s.concurrency = raw.concurrency;
     }
+    if (typeof raw.watchClipboard === "boolean") s.watchClipboard = raw.watchClipboard;
     return s;
   } catch {
     return {};

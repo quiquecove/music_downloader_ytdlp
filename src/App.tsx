@@ -1,6 +1,7 @@
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { DragEvent, FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import {
   AudioFormat,
@@ -8,15 +9,11 @@ import {
   Download,
   YtdlpInfo,
   FORMATS,
-  Resolved,
   cancelDownload,
   defaultOutputDir,
-  formatBytes,
-  formatEta,
   isActive,
   loadQueue,
   newDownload,
-  playlistFolder,
   reduce,
   requeue,
   resolveUrl,
@@ -25,9 +22,14 @@ import {
   updateYtdlp,
   ytdlpVersion,
 } from "./downloads";
-import { HistoryEntry, addEntry, findByUrl, formatDate, loadHistory, mediaKey, saveHistory } from "./history";
+import { HistoryEntry, addEntry, loadHistory, mediaKey, saveHistory } from "./history";
+import { clipboardLinks, linksFromInput } from "./links";
+import { Preview, PreviewGroup, needsConfirmation, queueKey, toGroup } from "./preview";
 import { loadSettings, saveSettings } from "./settings";
 import { Theme, applyTheme, loadTheme } from "./theme";
+import { HistoryList } from "./components/HistoryList";
+import { PreviewCard } from "./components/PreviewCard";
+import { QueueList } from "./components/QueueList";
 import "./App.css";
 
 const THEMES: { value: Theme; label: string }[] = [
@@ -36,15 +38,9 @@ const THEMES: { value: Theme; label: string }[] = [
   { value: "dark", label: "Oscuro" },
 ];
 
-const STATUS_LABEL: Record<Download["status"], string> = {
-  queued: "En cola",
-  starting: "Preparando…",
-  downloading: "Descargando",
-  processing: "Procesando",
-  done: "Completado",
-  error: "Error",
-  cancelled: "Cancelado",
-};
+/** Enlaces que se analizan a la vez al pegar varios. */
+const RESOLVE_PARALLEL = 3;
+const LAST_CLIPBOARD_KEY = "lastClipboardLinks";
 
 const saved = loadSettings();
 const restoredQueue = loadQueue();
@@ -59,53 +55,38 @@ async function notify(title: string, body: string) {
   }
 }
 
-type PendingPlaylist = Extract<Resolved, { kind: "playlist" }> & {
-  format: AudioFormat;
-  outputDir: string;
-  cookies: string;
-};
-type PendingSingle = { download: Download; previous: HistoryEntry };
-
 function App() {
   const [url, setUrl] = useState("");
   const [format, setFormat] = useState<AudioFormat>(saved.format ?? "best");
   const [outputDir, setOutputDir] = useState(saved.outputDir ?? "");
   const [cookies, setCookies] = useState(saved.cookies ?? "");
+  const [watchClipboard, setWatchClipboard] = useState(saved.watchClipboard ?? true);
   const [downloads, setDownloads] = useState<Download[]>(restoredQueue);
   const [ytdlp, setYtdlp] = useState<YtdlpInfo | null>(null);
   const [updating, setUpdating] = useState(false);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [concurrency, setConcurrency] = useState(saved.concurrency ?? 3);
-  const [resolving, setResolving] = useState(false);
-  const [resolveError, setResolveError] = useState<string | null>(null);
-  const [pending, setPending] = useState<PendingPlaylist | null>(null);
-  const [pendingSingle, setPendingSingle] = useState<PendingSingle | null>(null);
-  const [skipDownloaded, setSkipDownloaded] = useState(true);
+  const [resolving, setResolving] = useState<{ done: number; total: number } | null>(null);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [clipboardOffer, setClipboardOffer] = useState<string[] | null>(null);
+  const [dragging, setDragging] = useState(false);
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
   const [view, setView] = useState<"queue" | "history">("queue");
-  const [historyQuery, setHistoryQuery] = useState("");
   const nextId = useRef(Math.max(0, ...restoredQueue.map((d) => d.id)) + 1);
   const batch = useRef({ done: 0, failed: 0 });
   const started = useRef(new Set<number>());
+  const groupId = useRef(0);
+  // Para leer la vista previa actual después de esperar a yt-dlp (el usuario puede haberla tocado).
+  const previewRef = useRef(preview);
+  previewRef.current = preview;
 
   useEffect(() => saveHistory(history), [history]);
-
-  function remember(d: Download, path: string) {
-    setHistory((list) =>
-      addEntry(list, {
-        key: mediaKey(d.url),
-        url: d.url,
-        title: d.title ?? path.split(/[\\/]/).pop() ?? d.url,
-        path,
-        format: d.format,
-        date: new Date().toISOString(),
-      }),
-    );
-  }
-
   useEffect(() => applyTheme(theme), [theme]);
-  useEffect(() => saveSettings({ format, outputDir, cookies, concurrency }), [format, outputDir, cookies, concurrency]);
+  useEffect(
+    () => saveSettings({ format, outputDir, cookies, concurrency, watchClipboard }),
+    [format, outputDir, cookies, concurrency, watchClipboard],
+  );
   useEffect(() => saveQueue(downloads), [downloads]);
 
   useEffect(() => {
@@ -118,6 +99,45 @@ function App() {
       .then(setYtdlp)
       .catch(() => setYtdlp(null));
   }, []);
+
+  // Al volver a la ventana, si has copiado enlaces nuevos de YouTube, SoundCloud…, se ofrecen.
+  // Solo se recuerdan los enlaces (nunca el resto del texto copiado) para no ofrecerlos dos veces.
+  useEffect(() => {
+    if (!watchClipboard) {
+      setClipboardOffer(null);
+      return;
+    }
+    async function check() {
+      let text: string;
+      try {
+        text = await readText();
+      } catch {
+        return; // Portapapeles vacío o sin texto.
+      }
+      const links = clipboardLinks(text);
+      const key = links.join("\n");
+      if (!key || key === localStorage.getItem(LAST_CLIPBOARD_KEY)) return;
+      localStorage.setItem(LAST_CLIPBOARD_KEY, key);
+      setClipboardOffer(links);
+    }
+    check();
+    window.addEventListener("focus", check);
+    return () => window.removeEventListener("focus", check);
+  }, [watchClipboard]);
+
+  function remember(d: Download, path: string) {
+    setHistory((list) =>
+      addEntry(list, {
+        key: mediaKey(d.url),
+        url: d.url,
+        title: d.title ?? path.split(/[\\/]/).pop() ?? d.url,
+        path,
+        format: d.format,
+        thumbnail: d.thumbnail ?? null,
+        date: new Date().toISOString(),
+      }),
+    );
+  }
 
   // Aviso del sistema cuando se vacía la cola, con el resumen de lo que se ha hecho.
   const busy = downloads.some((d) => d.status === "queued" || isActive(d));
@@ -169,13 +189,19 @@ function App() {
     }
   }, [downloads, concurrency]);
 
-  /** Añade a la cola, sin repetir lo que ya está pendiente o descargándose. */
+  /** Añade a la cola, sin repetir lo que ya está pendiente o descargándose (ni dentro del propio lote). */
   function enqueue(items: Download[]) {
     setDownloads((list) => {
-      const busy = new Set(
-        list.filter((d) => d.status === "queued" || isActive(d)).map((d) => `${mediaKey(d.url)}|${d.format}`),
+      const seen = new Set(
+        list.filter((d) => d.status === "queued" || isActive(d)).map((d) => queueKey(d.url, d.format)),
       );
-      return [...list, ...items.filter((d) => !busy.has(`${mediaKey(d.url)}|${d.format}`))];
+      const fresh = items.filter((d) => {
+        const key = queueKey(d.url, d.format);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      return [...list, ...fresh];
     });
     setView("queue");
   }
@@ -185,56 +211,109 @@ function App() {
     if (typeof dir === "string") setOutputDir(dir);
   }
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    const target = url.trim();
-    if (!target || !outputDir || resolving) return;
+  /**
+   * Analiza uno o varios enlaces con yt-dlp (sin descargar) y prepara la vista previa.
+   * Un único enlace a una canción nueva va directo a la cola; lo demás pide confirmación.
+   */
+  async function addLinks(text: string) {
+    const links = linksFromInput(text);
+    if (links.length === 0 || !outputDir || resolving) return;
 
-    setResolving(true);
-    setResolveError(null);
-    try {
-      const info = await resolveUrl(target, cookies);
-      if (info.kind === "single") {
-        const download = newDownload(nextId.current++, {
-          url: info.url,
-          title: info.title,
-          format,
-          outputDir,
-          cookies,
-        });
-        const previous = findByUrl(history, info.url);
-        if (previous) setPendingSingle({ download, previous });
-        else enqueue([download]);
-      } else {
-        setPending({ ...info, format, outputDir, cookies });
+    setResolving({ done: 0, total: links.length });
+    const groups: (PreviewGroup | null)[] = new Array(links.length).fill(null);
+    const errors: Preview["errors"] = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < links.length) {
+        const i = next++;
+        try {
+          groups[i] = toGroup(`g${groupId.current++}`, await resolveUrl(links[i], cookies), history);
+        } catch (err) {
+          errors.push({ url: links[i], message: String(err) });
+        }
+        setResolving((r) => r && { ...r, done: r.done + 1 });
       }
-      setUrl("");
-    } catch (err) {
-      setResolveError(String(err));
-    } finally {
-      setResolving(false);
+    };
+    await Promise.all(Array.from({ length: Math.min(RESOLVE_PARALLEL, links.length) }, worker));
+    setResolving(null);
+
+    const result: Preview = {
+      groups: groups.filter((g): g is PreviewGroup => g !== null),
+      errors,
+      format,
+      outputDir,
+      cookies,
+    };
+    const current = previewRef.current;
+    if (current) {
+      // Ya había una vista previa abierta: se añade a ella, con el formato con que se abrió.
+      setPreview({ ...current, groups: [...current.groups, ...result.groups], errors: [...current.errors, ...errors] });
+    } else if (needsConfirmation(result)) {
+      setPreview(result);
+    } else {
+      enqueue(toDownloads(result));
+    }
+    if (errors.length < links.length) setUrl("");
+  }
+
+  function toDownloads(p: Preview): Download[] {
+    return p.groups.flatMap((g) =>
+      g.items
+        .filter((i) => i.checked)
+        .map((i) =>
+          newDownload(nextId.current++, {
+            url: i.url,
+            title: i.title,
+            artist: i.artist,
+            thumbnail: i.thumbnail ?? g.thumbnail,
+            format: p.format,
+            outputDir: p.outputDir,
+            cookies: p.cookies,
+            playlist: g.folder,
+            index: i.index,
+            album: g.album,
+          }),
+        ),
+    );
+  }
+
+  function confirmPreview() {
+    if (!preview) return;
+    enqueue(toDownloads(preview));
+    setPreview(null);
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    addLinks(url);
+  }
+
+  // Intro añade; Mayús+Intro hace salto de línea para escribir varios enlaces.
+  function onUrlKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      addLinks(url);
     }
   }
 
-  function confirmPlaylist() {
-    if (!pending) return;
-    const { folder, album } = playlistFolder(pending.title);
-    const entries = skipDownloaded ? pending.entries.filter((e) => !findByUrl(history, e.url)) : pending.entries;
-    enqueue(
-      entries.map((entry) =>
-        newDownload(nextId.current++, {
-          url: entry.url,
-          title: entry.title,
-          format: pending.format,
-          outputDir: pending.outputDir,
-          cookies: pending.cookies,
-          playlist: folder,
-          index: entry.index,
-          album,
-        }),
-      ),
-    );
-    setPending(null);
+  // Arrastrar enlaces desde el navegador (el arrastre nativo de archivos está desactivado en tauri.conf.json).
+  function onDragOver(e: DragEvent) {
+    if (![...e.dataTransfer.types].some((t) => t === "text/uri-list" || t === "text/plain")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    setDragging(true);
+  }
+
+  function onDrop(e: DragEvent) {
+    e.preventDefault();
+    setDragging(false);
+    const text = e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain");
+    // text/uri-list admite comentarios con "#".
+    const links = text
+      .split(/\r?\n/)
+      .filter((l) => !l.startsWith("#"))
+      .join("\n");
+    if (links.trim()) addLinks(links);
   }
 
   function cancel(d: Download) {
@@ -261,7 +340,14 @@ function App() {
 
   function redownload(entry: HistoryEntry) {
     enqueue([
-      newDownload(nextId.current++, { url: entry.url, title: entry.title, format: entry.format, outputDir, cookies }),
+      newDownload(nextId.current++, {
+        url: entry.url,
+        title: entry.title,
+        thumbnail: entry.thumbnail,
+        format: entry.format,
+        outputDir,
+        cookies,
+      }),
     ]);
   }
 
@@ -287,18 +373,29 @@ function App() {
   const done = count(["done"]);
   const failed = count(["error", "cancelled"]);
   const formatHint = FORMATS.find((f) => f.value === format)?.hint;
-  const alreadyInPlaylist = pending ? pending.entries.filter((e) => findByUrl(history, e.url)).length : 0;
-  const pendingFolder = pending ? playlistFolder(pending.title).folder : "";
-  const query = historyQuery.trim().toLowerCase();
-  const shownHistory = query ? history.filter((h) => h.title.toLowerCase().includes(query)) : history;
+  const lines = url.split("\n").length;
 
   return (
-    <main className="app">
+    <main
+      className="app"
+      onDragOver={onDragOver}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragging(false);
+      }}
+      onDrop={onDrop}
+    >
+      {dragging && (
+        <div className="drop-overlay" onDragLeave={() => setDragging(false)}>
+          Suelta los enlaces para añadirlos
+        </div>
+      )}
+
       <header>
         <div>
           <h1>Music Downloader</h1>
           <p className="subtitle">
-            Pega un enlace de una canción o una playlist de YouTube, SoundCloud o cualquier web compatible con yt-dlp.
+            Pega o arrastra enlaces de canciones o playlists de YouTube, SoundCloud o cualquier web compatible con
+            yt-dlp.
           </p>
         </div>
         <div className="theme" role="group" aria-label="Tema">
@@ -316,13 +413,41 @@ function App() {
         </div>
       </header>
 
+      {clipboardOffer && (
+        <div className="card banner">
+          <span className="grow-text">
+            {clipboardOffer.length === 1 ? (
+              <>
+                Has copiado <span className="mono">{clipboardOffer[0]}</span>
+              </>
+            ) : (
+              `Has copiado ${clipboardOffer.length} enlaces`
+            )}
+          </span>
+          <button type="button" className="secondary" onClick={() => setClipboardOffer(null)}>
+            Ignorar
+          </button>
+          <button
+            type="button"
+            disabled={!!resolving || !outputDir}
+            onClick={() => {
+              addLinks(clipboardOffer.join("\n"));
+              setClipboardOffer(null);
+            }}
+          >
+            Añadir
+          </button>
+        </div>
+      )}
+
       <form className="card form" onSubmit={submit}>
-        <input
+        <textarea
           className="url"
-          type="text"
-          placeholder="Enlace de una canción o de una playlist"
+          placeholder="Enlace de una canción o de una playlist (puedes pegar varios, uno por línea)"
           value={url}
+          rows={Math.min(Math.max(lines, 1), 5)}
           onChange={(e) => setUrl(e.currentTarget.value)}
+          onKeyDown={onUrlKeyDown}
           autoFocus
         />
         <div className="presets" role="radiogroup" aria-label="Preset">
@@ -370,67 +495,24 @@ function App() {
             {cookies !== "safari" && cookies !== "firefox" && " En Mac te pedirá permiso del llavero la primera vez."}
           </p>
         )}
-        <button type="submit" disabled={!url.trim() || !outputDir || resolving}>
-          {resolving ? "Analizando enlace…" : "Añadir a la cola"}
+        <button type="submit" disabled={!url.trim() || !outputDir || !!resolving}>
+          {resolving
+            ? resolving.total > 1
+              ? `Analizando enlaces… ${resolving.done} de ${resolving.total}`
+              : "Analizando enlace…"
+            : preview
+              ? "Añadir a la vista previa"
+              : "Añadir a la cola"}
         </button>
-        {resolveError && <p className="error">{resolveError}</p>}
       </form>
 
-      {pending && (
-        <div className="card playlist-confirm">
-          <div>
-            <strong>{pending.title ?? "Playlist"}</strong>
-            <span className="meta">
-              {pending.entries.length} canciones · se guardarán numeradas en la carpeta «{pendingFolder}»
-            </span>
-            {alreadyInPlaylist > 0 && (
-              <label className="inline check">
-                <input
-                  type="checkbox"
-                  checked={skipDownloaded}
-                  onChange={(e) => setSkipDownloaded(e.currentTarget.checked)}
-                />
-                Saltar las {alreadyInPlaylist} que ya tienes descargadas
-              </label>
-            )}
-          </div>
-          <div className="actions">
-            <button type="button" className="secondary" onClick={() => setPending(null)}>
-              Descartar
-            </button>
-            <button type="button" onClick={confirmPlaylist}>
-              Añadir {pending.entries.length - (skipDownloaded ? alreadyInPlaylist : 0)} canciones
-            </button>
-          </div>
-        </div>
-      )}
-
-      {pendingSingle && (
-        <div className="card playlist-confirm">
-          <div>
-            <strong>Ya descargaste «{pendingSingle.previous.title}»</strong>
-            <span className="meta">
-              El {formatDate(pendingSingle.previous.date)} en {pendingSingle.previous.format.toUpperCase()}
-            </span>
-          </div>
-          <div className="actions">
-            <button type="button" className="secondary" onClick={() => reveal(pendingSingle.previous.path)}>
-              Mostrar
-            </button>
-            <button type="button" className="secondary" onClick={() => setPendingSingle(null)}>
-              Descartar
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                enqueue([pendingSingle.download]);
-                setPendingSingle(null);
-              }}
-            >
-              Descargar de nuevo
-            </button>
-          </div>
-        </div>
+      {preview && (
+        <PreviewCard
+          preview={preview}
+          onChange={setPreview}
+          onConfirm={confirmPreview}
+          onDiscard={() => setPreview(null)}
+        />
       )}
 
       <nav className="tabs" role="tablist">
@@ -453,45 +535,7 @@ function App() {
       </nav>
 
       {view === "history" && (
-        <section className="list">
-          {history.length > 0 && (
-            <div className="toolbar">
-              <input
-                className="grow"
-                type="search"
-                placeholder="Buscar en el historial"
-                value={historyQuery}
-                onChange={(e) => setHistoryQuery(e.currentTarget.value)}
-              />
-              <button className="secondary" onClick={clearHistory}>
-                Borrar historial
-              </button>
-            </div>
-          )}
-          {shownHistory.length === 0 && (
-            <p className="empty">
-              {history.length === 0 ? "Todavía no has descargado nada." : "Nada coincide con la búsqueda."}
-            </p>
-          )}
-          {shownHistory.slice(0, 300).map((h) => (
-            <article key={`${h.key}|${h.format}`} className="card item">
-              <div className="item-head">
-                <div className="item-title">
-                  <strong>{h.title}</strong>
-                  <span className="meta">
-                    {formatDate(h.date)} · {h.format.toUpperCase()}
-                  </span>
-                </div>
-                <button className="secondary" onClick={() => reveal(h.path)}>
-                  Mostrar
-                </button>
-                <button className="secondary" onClick={() => redownload(h)}>
-                  Descargar de nuevo
-                </button>
-              </div>
-            </article>
-          ))}
-        </section>
+        <HistoryList history={history} onReveal={reveal} onRedownload={redownload} onClear={clearHistory} />
       )}
 
       {view === "queue" && downloads.length > 0 && (
@@ -534,52 +578,7 @@ function App() {
         </div>
       )}
 
-      {view === "queue" && (
-        <section className="list">
-          {downloads.length === 0 && <p className="empty">Aún no hay descargas.</p>}
-          {downloads.map((d) => (
-            <article key={d.id} className={`card item ${d.status}`}>
-              <div className="item-head">
-                <div className="item-title">
-                  <strong>
-                    {d.index != null && <span className="index">{String(d.index).padStart(2, "0")}</span>}
-                    {d.title ?? d.url}
-                  </strong>
-                  <span className="meta">
-                    {STATUS_LABEL[d.status]}
-                    {d.status === "downloading" && d.speed != null && ` · ${formatBytes(d.speed)}/s`}
-                    {d.status === "downloading" && d.eta != null && ` · quedan ${formatEta(d.eta)}`}
-                    {d.status === "processing" && d.step && ` · ${d.step}`}
-                    {` · ${d.format.toUpperCase()}`}
-                    {d.playlist && ` · ${d.playlist}`}
-                  </span>
-                </div>
-                {(d.status === "queued" || isActive(d)) && (
-                  <button className="secondary" onClick={() => cancel(d)}>
-                    Cancelar
-                  </button>
-                )}
-                {(d.status === "error" || d.status === "cancelled") && (
-                  <button className="secondary" onClick={() => retry(d)}>
-                    Reintentar
-                  </button>
-                )}
-                {d.status === "done" && d.path && (
-                  <button className="secondary" onClick={() => reveal(d.path!)}>
-                    Mostrar
-                  </button>
-                )}
-              </div>
-              {isActive(d) && (
-                <div className={`bar ${d.percent == null ? "indeterminate" : ""}`}>
-                  <div style={{ width: `${d.percent ?? 30}%` }} />
-                </div>
-              )}
-              {d.error && <p className="error">{d.error}</p>}
-            </article>
-          ))}
-        </section>
-      )}
+      {view === "queue" && <QueueList downloads={downloads} onCancel={cancel} onRetry={retry} onReveal={reveal} />}
 
       <footer className="footer meta">
         <span>
@@ -595,6 +594,14 @@ function App() {
           {updating ? "Buscando…" : "Buscar actualización"}
         </button>
         {updateMessage && <span>{updateMessage}</span>}
+        <label className="inline footer-option">
+          <input
+            type="checkbox"
+            checked={watchClipboard}
+            onChange={(e) => setWatchClipboard(e.currentTarget.checked)}
+          />
+          Detectar enlaces copiados
+        </label>
       </footer>
     </main>
   );

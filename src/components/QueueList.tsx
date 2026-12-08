@@ -1,0 +1,72 @@
+import { Download, formatBytes, formatEta, isActive } from "../downloads";
+import { Thumb } from "./Thumb";
+
+const STATUS_LABEL: Record<Download["status"], string> = {
+  queued: "En cola",
+  starting: "Preparando…",
+  downloading: "Descargando",
+  processing: "Procesando",
+  done: "Completado",
+  error: "Error",
+  cancelled: "Cancelado",
+};
+
+interface Props {
+  downloads: Download[];
+  onCancel: (d: Download) => void;
+  onRetry: (d: Download) => void;
+  onReveal: (path: string) => void;
+}
+
+export function QueueList({ downloads, onCancel, onRetry, onReveal }: Props) {
+  return (
+    <section className="list">
+      {downloads.length === 0 && (
+        <p className="empty">Aún no hay descargas. Pega enlaces arriba o arrástralos a la ventana.</p>
+      )}
+      {downloads.map((d) => (
+        <article key={d.id} className={`card item ${d.status}`}>
+          <div className="item-head">
+            <Thumb src={d.thumbnail} size={40} />
+            <div className="item-title">
+              <strong>
+                {d.index != null && <span className="index">{String(d.index).padStart(2, "0")}</span>}
+                {d.title ?? d.url}
+              </strong>
+              <span className="meta">
+                {STATUS_LABEL[d.status]}
+                {d.status === "downloading" && d.speed != null && ` · ${formatBytes(d.speed)}/s`}
+                {d.status === "downloading" && d.eta != null && ` · quedan ${formatEta(d.eta)}`}
+                {d.status === "processing" && d.step && ` · ${d.step}`}
+                {d.artist && ` · ${d.artist}`}
+                {` · ${d.format.toUpperCase()}`}
+                {d.playlist && ` · ${d.playlist}`}
+              </span>
+            </div>
+            {(d.status === "queued" || isActive(d)) && (
+              <button className="secondary" onClick={() => onCancel(d)}>
+                Cancelar
+              </button>
+            )}
+            {(d.status === "error" || d.status === "cancelled") && (
+              <button className="secondary" onClick={() => onRetry(d)}>
+                Reintentar
+              </button>
+            )}
+            {d.status === "done" && d.path && (
+              <button className="secondary" onClick={() => onReveal(d.path!)}>
+                Mostrar
+              </button>
+            )}
+          </div>
+          {isActive(d) && (
+            <div className={`bar ${d.percent == null ? "indeterminate" : ""}`}>
+              <div style={{ width: `${d.percent ?? 30}%` }} />
+            </div>
+          )}
+          {d.error && <p className="error">{d.error}</p>}
+        </article>
+      ))}
+    </section>
+  );
+}
