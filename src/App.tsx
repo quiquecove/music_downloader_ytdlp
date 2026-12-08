@@ -1,9 +1,12 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import {
   AudioFormat,
+  BROWSERS,
   Download,
+  YtdlpInfo,
   FORMATS,
   Resolved,
   cancelDownload,
@@ -11,12 +14,19 @@ import {
   formatBytes,
   formatEta,
   isActive,
+  loadQueue,
   newDownload,
+  playlistFolder,
   reduce,
   requeue,
   resolveUrl,
+  saveQueue,
   startDownload,
+  updateYtdlp,
+  ytdlpVersion,
 } from "./downloads";
+import { HistoryEntry, addEntry, findByUrl, formatDate, loadHistory, mediaKey, saveHistory } from "./history";
+import { loadSettings, saveSettings } from "./settings";
 import { Theme, applyTheme, loadTheme } from "./theme";
 import "./App.css";
 
@@ -36,34 +46,102 @@ const STATUS_LABEL: Record<Download["status"], string> = {
   cancelled: "Cancelado",
 };
 
-const CONCURRENCY_KEY = "concurrency";
+const saved = loadSettings();
+const restoredQueue = loadQueue();
 
-function loadConcurrency(): number {
-  const n = Number(localStorage.getItem(CONCURRENCY_KEY));
-  return n >= 1 && n <= 5 ? n : 3;
+async function notify(title: string, body: string) {
+  try {
+    let granted = await isPermissionGranted();
+    if (!granted) granted = (await requestPermission()) === "granted";
+    if (granted) sendNotification({ title, body });
+  } catch {
+    // Sin permiso o sin soporte: la notificación es opcional.
+  }
 }
 
-type PendingPlaylist = Extract<Resolved, { kind: "playlist" }> & { format: AudioFormat; outputDir: string };
+type PendingPlaylist = Extract<Resolved, { kind: "playlist" }> & {
+  format: AudioFormat;
+  outputDir: string;
+  cookies: string;
+};
+type PendingSingle = { download: Download; previous: HistoryEntry };
 
 function App() {
   const [url, setUrl] = useState("");
-  const [format, setFormat] = useState<AudioFormat>("best");
-  const [outputDir, setOutputDir] = useState("");
-  const [downloads, setDownloads] = useState<Download[]>([]);
+  const [format, setFormat] = useState<AudioFormat>(saved.format ?? "best");
+  const [outputDir, setOutputDir] = useState(saved.outputDir ?? "");
+  const [cookies, setCookies] = useState(saved.cookies ?? "");
+  const [downloads, setDownloads] = useState<Download[]>(restoredQueue);
+  const [ytdlp, setYtdlp] = useState<YtdlpInfo | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(loadTheme);
-  const [concurrency, setConcurrency] = useState(loadConcurrency);
+  const [concurrency, setConcurrency] = useState(saved.concurrency ?? 3);
   const [resolving, setResolving] = useState(false);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [pending, setPending] = useState<PendingPlaylist | null>(null);
-  const nextId = useRef(1);
+  const [pendingSingle, setPendingSingle] = useState<PendingSingle | null>(null);
+  const [skipDownloaded, setSkipDownloaded] = useState(true);
+  const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
+  const [view, setView] = useState<"queue" | "history">("queue");
+  const [historyQuery, setHistoryQuery] = useState("");
+  const nextId = useRef(Math.max(0, ...restoredQueue.map((d) => d.id)) + 1);
+  const batch = useRef({ done: 0, failed: 0 });
   const started = useRef(new Set<number>());
 
+  useEffect(() => saveHistory(history), [history]);
+
+  function remember(d: Download, path: string) {
+    setHistory((list) =>
+      addEntry(list, {
+        key: mediaKey(d.url),
+        url: d.url,
+        title: d.title ?? path.split(/[\\/]/).pop() ?? d.url,
+        path,
+        format: d.format,
+        date: new Date().toISOString(),
+      }),
+    );
+  }
+
   useEffect(() => applyTheme(theme), [theme]);
-  useEffect(() => localStorage.setItem(CONCURRENCY_KEY, String(concurrency)), [concurrency]);
+  useEffect(() => saveSettings({ format, outputDir, cookies, concurrency }), [format, outputDir, cookies, concurrency]);
+  useEffect(() => saveQueue(downloads), [downloads]);
 
   useEffect(() => {
-    defaultOutputDir().then(setOutputDir).catch(() => setOutputDir(""));
+    if (!outputDir) {
+      defaultOutputDir()
+        .then(setOutputDir)
+        .catch(() => setOutputDir(""));
+    }
+    ytdlpVersion()
+      .then(setYtdlp)
+      .catch(() => setYtdlp(null));
   }, []);
+
+  // Aviso del sistema cuando se vacía la cola, con el resumen de lo que se ha hecho.
+  const busy = downloads.some((d) => d.status === "queued" || isActive(d));
+  useEffect(() => {
+    const { done, failed } = batch.current;
+    if (busy || done + failed === 0) return;
+    batch.current = { done: 0, failed: 0 };
+    const parts = [done && `${done} completada${done === 1 ? "" : "s"}`, failed && `${failed} con error`];
+    notify("Descargas terminadas", parts.filter(Boolean).join(" · "));
+  }, [busy]);
+
+  async function checkUpdate() {
+    setUpdating(true);
+    setUpdateMessage(null);
+    try {
+      const result = await updateYtdlp();
+      setUpdateMessage(result.changed ? `Actualizado a ${result.version}` : "Ya tienes la última versión");
+      setYtdlp(await ytdlpVersion());
+    } catch (err) {
+      setUpdateMessage(String(err));
+    } finally {
+      setUpdating(false);
+    }
+  }
 
   const update = (id: number, fn: (d: Download) => Download) =>
     setDownloads((list) => list.map((d) => (d.id === id ? fn(d) : d)));
@@ -79,14 +157,27 @@ function App() {
     setDownloads((list) => list.map((d) => (next.some((n) => n.id === d.id) ? { ...d, status: "starting" } : d)));
 
     for (const d of next) {
-      startDownload(d, (ev) => update(d.id, (cur) => reduce(cur, ev))).catch((err) =>
-        update(d.id, (cur) => ({ ...cur, status: "error", error: String(err) })),
-      );
+      startDownload(d, (ev) => {
+        update(d.id, (cur) => reduce(cur, ev));
+        if (ev.event === "title") d.title = ev.data.title;
+        if (ev.event === "finished") {
+          batch.current.done++;
+          remember(d, ev.data.path);
+        }
+        if (ev.event === "failed") batch.current.failed++;
+      }).catch((err) => update(d.id, (cur) => ({ ...cur, status: "error", error: String(err) })));
     }
   }, [downloads, concurrency]);
 
+  /** Añade a la cola, sin repetir lo que ya está pendiente o descargándose. */
   function enqueue(items: Download[]) {
-    setDownloads((list) => [...list, ...items]);
+    setDownloads((list) => {
+      const busy = new Set(
+        list.filter((d) => d.status === "queued" || isActive(d)).map((d) => `${mediaKey(d.url)}|${d.format}`),
+      );
+      return [...list, ...items.filter((d) => !busy.has(`${mediaKey(d.url)}|${d.format}`))];
+    });
+    setView("queue");
   }
 
   async function chooseFolder() {
@@ -102,11 +193,20 @@ function App() {
     setResolving(true);
     setResolveError(null);
     try {
-      const info = await resolveUrl(target);
+      const info = await resolveUrl(target, cookies);
       if (info.kind === "single") {
-        enqueue([newDownload(nextId.current++, { url: info.url, title: info.title, format, outputDir })]);
+        const download = newDownload(nextId.current++, {
+          url: info.url,
+          title: info.title,
+          format,
+          outputDir,
+          cookies,
+        });
+        const previous = findByUrl(history, info.url);
+        if (previous) setPendingSingle({ download, previous });
+        else enqueue([download]);
       } else {
-        setPending({ ...info, format, outputDir });
+        setPending({ ...info, format, outputDir, cookies });
       }
       setUrl("");
     } catch (err) {
@@ -118,16 +218,19 @@ function App() {
 
   function confirmPlaylist() {
     if (!pending) return;
-    const folder = pending.title ?? "Playlist";
+    const { folder, album } = playlistFolder(pending.title);
+    const entries = skipDownloaded ? pending.entries.filter((e) => !findByUrl(history, e.url)) : pending.entries;
     enqueue(
-      pending.entries.map((entry) =>
+      entries.map((entry) =>
         newDownload(nextId.current++, {
           url: entry.url,
           title: entry.title,
           format: pending.format,
           outputDir: pending.outputDir,
+          cookies: pending.cookies,
           playlist: folder,
           index: entry.index,
+          album,
         }),
       ),
     );
@@ -156,6 +259,24 @@ function App() {
     downloads.filter((d) => d.status === "error" || d.status === "cancelled").forEach(retry);
   }
 
+  function redownload(entry: HistoryEntry) {
+    enqueue([
+      newDownload(nextId.current++, { url: entry.url, title: entry.title, format: entry.format, outputDir, cookies }),
+    ]);
+  }
+
+  async function reveal(path: string) {
+    try {
+      await revealItemInDir(path);
+    } catch {
+      alert("No encuentro el archivo. Puede que lo hayas movido o borrado.");
+    }
+  }
+
+  function clearHistory() {
+    if (confirm("¿Borrar todo el historial? Los archivos descargados no se tocan.")) setHistory([]);
+  }
+
   function clearFinished() {
     setDownloads((list) => list.filter((d) => d.status !== "done" && d.status !== "cancelled"));
   }
@@ -166,6 +287,10 @@ function App() {
   const done = count(["done"]);
   const failed = count(["error", "cancelled"]);
   const formatHint = FORMATS.find((f) => f.value === format)?.hint;
+  const alreadyInPlaylist = pending ? pending.entries.filter((e) => findByUrl(history, e.url)).length : 0;
+  const pendingFolder = pending ? playlistFolder(pending.title).folder : "";
+  const query = historyQuery.trim().toLowerCase();
+  const shownHistory = query ? history.filter((h) => h.title.toLowerCase().includes(query)) : history;
 
   return (
     <main className="app">
@@ -200,13 +325,28 @@ function App() {
           onChange={(e) => setUrl(e.currentTarget.value)}
           autoFocus
         />
+        <div className="presets" role="radiogroup" aria-label="Preset">
+          {FORMATS.map((f) => (
+            <button
+              key={f.value}
+              type="button"
+              role="radio"
+              aria-checked={format === f.value}
+              className={format === f.value ? "selected" : ""}
+              onClick={() => setFormat(f.value)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+        {formatHint && <p className="hint">{formatHint}</p>}
         <div className="row">
           <label>
-            Formato
-            <select value={format} onChange={(e) => setFormat(e.currentTarget.value as AudioFormat)}>
-              {FORMATS.map((f) => (
-                <option key={f.value} value={f.value}>
-                  {f.label}
+            Cookies del navegador
+            <select value={cookies} onChange={(e) => setCookies(e.currentTarget.value)}>
+              {BROWSERS.map((b) => (
+                <option key={b.value} value={b.value}>
+                  {b.label}
                 </option>
               ))}
             </select>
@@ -221,7 +361,15 @@ function App() {
             </div>
           </label>
         </div>
-        {formatHint && <p className="hint">{formatHint}</p>}
+        {cookies && (
+          <p className="hint">
+            Usa tu sesión de {BROWSERS.find((b) => b.value === cookies)?.label} (por ejemplo, para YouTube Music
+            Premium).
+            {cookies === "safari" &&
+              " En Mac, Safari exige dar a la app «Acceso total al disco» en Ajustes › Privacidad."}
+            {cookies !== "safari" && cookies !== "firefox" && " En Mac te pedirá permiso del llavero la primera vez."}
+          </p>
+        )}
         <button type="submit" disabled={!url.trim() || !outputDir || resolving}>
           {resolving ? "Analizando enlace…" : "Añadir a la cola"}
         </button>
@@ -233,21 +381,120 @@ function App() {
           <div>
             <strong>{pending.title ?? "Playlist"}</strong>
             <span className="meta">
-              {pending.entries.length} canciones · se guardarán numeradas en la carpeta «{pending.title ?? "Playlist"}»
+              {pending.entries.length} canciones · se guardarán numeradas en la carpeta «{pendingFolder}»
             </span>
+            {alreadyInPlaylist > 0 && (
+              <label className="inline check">
+                <input
+                  type="checkbox"
+                  checked={skipDownloaded}
+                  onChange={(e) => setSkipDownloaded(e.currentTarget.checked)}
+                />
+                Saltar las {alreadyInPlaylist} que ya tienes descargadas
+              </label>
+            )}
           </div>
           <div className="actions">
             <button type="button" className="secondary" onClick={() => setPending(null)}>
               Descartar
             </button>
             <button type="button" onClick={confirmPlaylist}>
-              Añadir {pending.entries.length} canciones
+              Añadir {pending.entries.length - (skipDownloaded ? alreadyInPlaylist : 0)} canciones
             </button>
           </div>
         </div>
       )}
 
-      {downloads.length > 0 && (
+      {pendingSingle && (
+        <div className="card playlist-confirm">
+          <div>
+            <strong>Ya descargaste «{pendingSingle.previous.title}»</strong>
+            <span className="meta">
+              El {formatDate(pendingSingle.previous.date)} en {pendingSingle.previous.format.toUpperCase()}
+            </span>
+          </div>
+          <div className="actions">
+            <button type="button" className="secondary" onClick={() => reveal(pendingSingle.previous.path)}>
+              Mostrar
+            </button>
+            <button type="button" className="secondary" onClick={() => setPendingSingle(null)}>
+              Descartar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                enqueue([pendingSingle.download]);
+                setPendingSingle(null);
+              }}
+            >
+              Descargar de nuevo
+            </button>
+          </div>
+        </div>
+      )}
+
+      <nav className="tabs" role="tablist">
+        <button
+          role="tab"
+          aria-selected={view === "queue"}
+          className={view === "queue" ? "selected" : ""}
+          onClick={() => setView("queue")}
+        >
+          Cola{downloads.length > 0 && ` (${downloads.length})`}
+        </button>
+        <button
+          role="tab"
+          aria-selected={view === "history"}
+          className={view === "history" ? "selected" : ""}
+          onClick={() => setView("history")}
+        >
+          Historial{history.length > 0 && ` (${history.length})`}
+        </button>
+      </nav>
+
+      {view === "history" && (
+        <section className="list">
+          {history.length > 0 && (
+            <div className="toolbar">
+              <input
+                className="grow"
+                type="search"
+                placeholder="Buscar en el historial"
+                value={historyQuery}
+                onChange={(e) => setHistoryQuery(e.currentTarget.value)}
+              />
+              <button className="secondary" onClick={clearHistory}>
+                Borrar historial
+              </button>
+            </div>
+          )}
+          {shownHistory.length === 0 && (
+            <p className="empty">
+              {history.length === 0 ? "Todavía no has descargado nada." : "Nada coincide con la búsqueda."}
+            </p>
+          )}
+          {shownHistory.slice(0, 300).map((h) => (
+            <article key={`${h.key}|${h.format}`} className="card item">
+              <div className="item-head">
+                <div className="item-title">
+                  <strong>{h.title}</strong>
+                  <span className="meta">
+                    {formatDate(h.date)} · {h.format.toUpperCase()}
+                  </span>
+                </div>
+                <button className="secondary" onClick={() => reveal(h.path)}>
+                  Mostrar
+                </button>
+                <button className="secondary" onClick={() => redownload(h)}>
+                  Descargar de nuevo
+                </button>
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
+
+      {view === "queue" && downloads.length > 0 && (
         <div className="toolbar">
           <span className="meta">
             {[
@@ -287,50 +534,68 @@ function App() {
         </div>
       )}
 
-      <section className="list">
-        {downloads.length === 0 && <p className="empty">Aún no hay descargas.</p>}
-        {downloads.map((d) => (
-          <article key={d.id} className={`card item ${d.status}`}>
-            <div className="item-head">
-              <div className="item-title">
-                <strong>
-                  {d.index != null && <span className="index">{String(d.index).padStart(2, "0")}</span>}
-                  {d.title ?? d.url}
-                </strong>
-                <span className="meta">
-                  {STATUS_LABEL[d.status]}
-                  {d.status === "downloading" && d.speed != null && ` · ${formatBytes(d.speed)}/s`}
-                  {d.status === "downloading" && d.eta != null && ` · quedan ${formatEta(d.eta)}`}
-                  {d.status === "processing" && d.step && ` · ${d.step}`}
-                  {` · ${d.format.toUpperCase()}`}
-                  {d.playlist && ` · ${d.playlist}`}
-                </span>
+      {view === "queue" && (
+        <section className="list">
+          {downloads.length === 0 && <p className="empty">Aún no hay descargas.</p>}
+          {downloads.map((d) => (
+            <article key={d.id} className={`card item ${d.status}`}>
+              <div className="item-head">
+                <div className="item-title">
+                  <strong>
+                    {d.index != null && <span className="index">{String(d.index).padStart(2, "0")}</span>}
+                    {d.title ?? d.url}
+                  </strong>
+                  <span className="meta">
+                    {STATUS_LABEL[d.status]}
+                    {d.status === "downloading" && d.speed != null && ` · ${formatBytes(d.speed)}/s`}
+                    {d.status === "downloading" && d.eta != null && ` · quedan ${formatEta(d.eta)}`}
+                    {d.status === "processing" && d.step && ` · ${d.step}`}
+                    {` · ${d.format.toUpperCase()}`}
+                    {d.playlist && ` · ${d.playlist}`}
+                  </span>
+                </div>
+                {(d.status === "queued" || isActive(d)) && (
+                  <button className="secondary" onClick={() => cancel(d)}>
+                    Cancelar
+                  </button>
+                )}
+                {(d.status === "error" || d.status === "cancelled") && (
+                  <button className="secondary" onClick={() => retry(d)}>
+                    Reintentar
+                  </button>
+                )}
+                {d.status === "done" && d.path && (
+                  <button className="secondary" onClick={() => reveal(d.path!)}>
+                    Mostrar
+                  </button>
+                )}
               </div>
-              {(d.status === "queued" || isActive(d)) && (
-                <button className="secondary" onClick={() => cancel(d)}>
-                  Cancelar
-                </button>
+              {isActive(d) && (
+                <div className={`bar ${d.percent == null ? "indeterminate" : ""}`}>
+                  <div style={{ width: `${d.percent ?? 30}%` }} />
+                </div>
               )}
-              {(d.status === "error" || d.status === "cancelled") && (
-                <button className="secondary" onClick={() => retry(d)}>
-                  Reintentar
-                </button>
-              )}
-              {d.status === "done" && d.path && (
-                <button className="secondary" onClick={() => revealItemInDir(d.path!)}>
-                  Mostrar
-                </button>
-              )}
-            </div>
-            {isActive(d) && (
-              <div className={`bar ${d.percent == null ? "indeterminate" : ""}`}>
-                <div style={{ width: `${d.percent ?? 30}%` }} />
-              </div>
-            )}
-            {d.error && <p className="error">{d.error}</p>}
-          </article>
-        ))}
-      </section>
+              {d.error && <p className="error">{d.error}</p>}
+            </article>
+          ))}
+        </section>
+      )}
+
+      <footer className="footer meta">
+        <span>
+          yt-dlp {ytdlp ? ytdlp.version : "…"}
+          {ytdlp?.updated && " (actualizado desde la app)"}
+        </span>
+        <button
+          className="secondary"
+          onClick={checkUpdate}
+          disabled={updating || busy}
+          title={busy ? "Espera a que terminen las descargas" : undefined}
+        >
+          {updating ? "Buscando…" : "Buscar actualización"}
+        </button>
+        {updateMessage && <span>{updateMessage}</span>}
+      </footer>
     </main>
   );
 }

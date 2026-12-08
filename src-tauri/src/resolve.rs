@@ -3,9 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::AppHandle;
-use tauri_plugin_shell::ShellExt;
 
-use crate::download::js_runtime_args;
+use crate::download::{cookies_args, js_runtime_args, ytdlp};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -77,7 +76,11 @@ pub fn parse_info(original_url: &str, json: &str) -> Result<Resolved, String> {
 }
 
 #[tauri::command]
-pub async fn resolve_url(app: AppHandle, url: String) -> Result<Resolved, String> {
+pub async fn resolve_url(
+    app: AppHandle,
+    url: String,
+    cookies_browser: Option<String>,
+) -> Result<Resolved, String> {
     let url = url.trim().to_string();
     if url.is_empty() {
         return Err("La URL está vacía".into());
@@ -85,16 +88,12 @@ pub async fn resolve_url(app: AppHandle, url: String) -> Result<Resolved, String
 
     let mut args = vec!["--flat-playlist".to_string(), "-J".into(), "--no-warnings".into()];
     args.extend(js_runtime_args()?);
+    args.extend(cookies_args(cookies_browser.as_deref())?);
     args.push("--".into());
     args.push(url.clone());
 
-    let output = app
-        .shell()
-        .sidecar("yt-dlp")
-        .map_err(|e| e.to_string())?
+    let output = ytdlp(&app)?
         .args(args)
-        .env("PYTHONIOENCODING", "utf-8")
-        .env("PYTHONUTF8", "1")
         .output()
         .await
         .map_err(|e| format!("No se pudo arrancar yt-dlp: {e}"))?;

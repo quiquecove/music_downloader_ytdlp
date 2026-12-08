@@ -1,11 +1,13 @@
 mod download;
 mod resolve;
+mod updater;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(download::Downloads::default())
         .invoke_handler(tauri::generate_handler![
@@ -13,6 +15,8 @@ pub fn run() {
             download::start_download,
             download::cancel_download,
             resolve::resolve_url,
+            updater::ytdlp_version,
+            updater::update_ytdlp,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
