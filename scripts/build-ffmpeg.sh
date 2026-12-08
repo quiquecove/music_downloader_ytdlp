@@ -13,6 +13,7 @@
 #   FFMPEG_SRC / LAME_SRC: carpetas con el código ya descomprimido (para no descargarlo)
 #   JOBS: compilaciones en paralelo
 
+# Compatible con el bash 3.2 de macOS (arrays vacíos con set -u).
 set -euo pipefail
 
 TARGET="${1:?Falta el target (p. ej. aarch64-apple-darwin)}"
@@ -71,7 +72,7 @@ fi
   cd "$LAME_SRC"
   CFLAGS="-O2 $EXTRA_CFLAGS" LDFLAGS="$EXTRA_LDFLAGS" ./configure --prefix="$PREFIX" \
     --enable-static --disable-shared --disable-frontend --disable-decoder --disable-gtktest \
-    "${LAME_HOST[@]}" >/dev/null
+    ${LAME_HOST[@]+"${LAME_HOST[@]}"} >/dev/null
   make -j"$JOBS" >/dev/null
   make install >/dev/null
 )
@@ -110,7 +111,7 @@ PROTOCOLS=file,pipe,concat
     --extra-cflags="-I$PREFIX/include $EXTRA_CFLAGS" \
     --extra-ldflags="-L$PREFIX/lib $EXTRA_LDFLAGS" \
     --pkg-config-flags=--static \
-    "${FF_CROSS[@]}" | grep -iE "warning|error" || true
+    ${FF_CROSS[@]+"${FF_CROSS[@]}"} | grep -iE "warning|error" || true
   make -j"$JOBS" >/dev/null
 )
 
