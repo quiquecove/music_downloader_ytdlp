@@ -7,6 +7,7 @@ export interface HistoryEntry {
   title: string;
   path: string;
   format: AudioFormat;
+  thumbnail?: string | null;
   /** Fecha ISO. */
   date: string;
 }

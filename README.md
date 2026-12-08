@@ -69,6 +69,9 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 
 ## Otras funciones
 
+- **Varios enlaces a la vez**: pégalos uno por línea (Mayús+Intro para saltar de línea) o arrástralos desde el navegador a la ventana.
+- **Portapapeles**: al volver a la app, si has copiado un enlace de YouTube, SoundCloud, Bandcamp… te ofrece añadirlo. Se desactiva en el pie de la ventana.
+- **Vista previa**: playlists y lotes de enlaces muestran portada, artista y duración con una casilla por canción. Lo que ya tienes descargado aparece desmarcado.
 - **Cookies del navegador**: para contenido que pide sesión, como YouTube Music Premium.
 - **Historial**: buscador de lo descargado y aviso si vuelves a bajar algo.
 - **Cola persistente**: si cierras la app a medias, la cola se retoma al abrirla.
@@ -78,7 +81,10 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 
 ```
 src/                   Frontend React
-  App.tsx              Interfaz
+  App.tsx              Interfaz y lógica de la cola
+  components/          Vista previa, cola, historial y miniaturas
+  links.ts             Extraer enlaces de texto pegado, arrastrado o copiado
+  preview.ts           Modelo de la vista previa con casillas
   downloads.ts         Tipos, presets, llamadas al backend y reducer de eventos
   history.ts           Historial y detección de duplicados
   settings.ts          Preferencias que se recuerdan entre sesiones
