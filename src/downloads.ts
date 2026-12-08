@@ -1,35 +1,56 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
-export type AudioFormat = "best" | "alac" | "flac" | "mp3" | "wav";
+export type AudioFormat = "best" | "alac" | "flac" | "mp3" | "wav" | "mp4" | "video4k";
+
+export const isVideo = (f: AudioFormat) => f === "mp4" || f === "video4k";
 
 /** Presets de un clic. Cada uno fija el formato de salida. */
-export const FORMATS: { value: AudioFormat; label: string; hint: string }[] = [
+export const FORMATS: { value: AudioFormat; label: string; short: string; hint: string }[] = [
   {
     value: "best",
+    short: "ORIGINAL",
     label: "Máxima calidad · original",
     hint: "El audio tal cual lo da la web, sin recodificar (Opus o AAC). Con portada y metadatos.",
   },
   {
     value: "alac",
+    short: "ALAC",
     label: "Apple Music · ALAC",
     hint: "Sin pérdida (.m4a). Apple Music, el Finder y el iPhone lo leen con su portada.",
   },
   {
     value: "flac",
+    short: "FLAC",
     label: "Álbum para CD · FLAC",
     hint: "Sin pérdida, con portada y número de pista. Apple Music y el Finder no lo leen.",
   },
   {
     value: "mp3",
+    short: "MP3",
     label: "Coche y móvil · MP3",
     hint: "VBR de máxima calidad. Funciona en cualquier reproductor, también en radios de coche.",
   },
   {
     value: "wav",
+    short: "WAV",
     label: "WAV sin comprimir",
     hint: "Sin portada ni metadatos fiables (WAV no los admite). Mejor FLAC.",
   },
+  {
+    value: "mp4",
+    short: "MP4",
+    label: "Vídeo MP4 · 1080p",
+    hint: "H.264 hasta 1080p con subtítulos en español e inglés. Se ve en cualquier sitio: Mac, iPhone, Windows, TV.",
+  },
+  {
+    value: "video4k",
+    short: "MKV 4K",
+    label: "Vídeo 4K · MKV",
+    hint: "La máxima resolución (4K, 8K) con subtítulos. MKV: usa VLC o IINA; QuickTime no lo abre.",
+  },
 ];
+
+export const formatShort = (f: AudioFormat) => FORMATS.find((x) => x.value === f)?.short ?? f.toUpperCase();
 
 export const BROWSERS: { value: string; label: string }[] = [
   { value: "", label: "Ninguno" },

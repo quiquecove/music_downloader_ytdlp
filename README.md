@@ -71,6 +71,11 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 
 - **Varios enlaces a la vez**: pégalos uno por línea (Mayús+Intro para saltar de línea) o arrástralos desde el navegador a la ventana.
 - **Portapapeles**: al volver a la app, si has copiado un enlace de YouTube, SoundCloud, Bandcamp… te ofrece añadirlo. Se desactiva en el pie de la ventana.
+- **Vídeo**: «Vídeo MP4 · 1080p» (H.264, se ve en cualquier sitio) y «Vídeo 4K · MKV» (máxima resolución), con subtítulos en español e inglés.
+- **Carpetas Artista/Álbum**: opción para guardar como `Artista/Álbum/NN - Canción`.
+- **Versión oficial**: al pegar un vídeo de YouTube busca su versión de YouTube Music ("- Topic") y te la ofrece.
+- **MusicBrainz**: completa álbum, fecha, artista del álbum y número de pista si encuentra la canción con seguridad.
+- **Calidad de origen**: la vista previa muestra el códec y el bitrate reales y avisa si conviertes audio con pérdida a FLAC/ALAC/WAV.
 - **Vista previa**: playlists y lotes de enlaces muestran portada, artista y duración con una casilla por canción. Lo que ya tienes descargado aparece desmarcado.
 - **Cookies del navegador**: para contenido que pide sesión, como YouTube Music Premium.
 - **Historial**: buscador de lo descargado y aviso si vuelves a bajar algo.

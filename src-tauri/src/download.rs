@@ -36,6 +36,11 @@ pub enum AudioFormat {
     /// Apple Lossless (.m4a): sin pérdida y con portada visible en Apple Music, Finder e iPhone.
     Alac,
     Wav,
+    /// Vídeo H.264 + AAC hasta 1080p en MP4: se ve en cualquier sitio (QuickTime, iPhone, TV).
+    Mp4,
+    /// La máxima resolución (4K, VP9/AV1) en MKV, con subtítulos.
+    #[serde(rename = "video4k")]
+    Video4k,
 }
 
 impl AudioFormat {
@@ -46,6 +51,24 @@ impl AudioFormat {
             AudioFormat::Flac => "flac",
             AudioFormat::Alac => "alac",
             AudioFormat::Wav => "wav",
+            AudioFormat::Mp4 => "mp4",
+            AudioFormat::Video4k => "mkv",
+        }
+    }
+
+    fn is_video(self) -> bool {
+        matches!(self, AudioFormat::Mp4 | AudioFormat::Video4k)
+    }
+
+    /// Selector de formatos de yt-dlp.
+    fn selector(self) -> &'static str {
+        match self {
+            // H.264 + AAC si existe; si no, lo mejor hasta 1080p (ffmpeg lo mete en MP4 igualmente).
+            AudioFormat::Mp4 => {
+                "bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=1080]+ba/b[height<=1080]/b"
+            }
+            AudioFormat::Video4k => "bv*+ba/b",
+            _ => "bestaudio/best",
         }
     }
 }
@@ -262,12 +285,8 @@ fn build_args(
         // Binarios que viajan con la app.
         "--ffmpeg-location".into(),
         ffmpeg_dir.to_string_lossy().into_owned(),
-        // Mejor audio disponible y extracción al formato pedido.
         "-f".into(),
-        "bestaudio/best".into(),
-        "-x".into(),
-        "--audio-format".into(),
-        format.as_arg().into(),
+        format.selector().into(),
         "--embed-metadata".into(),
         // Destino.
         "-P".into(),
@@ -334,10 +353,34 @@ fn build_args(
         }
     }
 
+    if format.is_video() {
+        // Vídeo: se une el mejor vídeo y audio en el contenedor pedido, con subtítulos en español
+        // e inglés (los automáticos no, que suelen ser malos), capítulos y miniatura (sin recortar).
+        args.extend(
+            [
+                "--merge-output-format",
+                format.as_arg(),
+                "--remux-video",
+                format.as_arg(),
+                "--embed-subs",
+                "--sub-langs",
+                "es.*,en.*,-live_chat",
+                "--embed-chapters",
+                "--embed-thumbnail",
+                "--convert-thumbnails",
+                "jpg",
+            ]
+            .map(String::from),
+        );
+    } else {
+        // Audio: mejor audio disponible y extracción al formato pedido.
+        args.extend(["-x".into(), "--audio-format".into(), format.as_arg().into()]);
+    }
+
     // Portada: la miniatura se recorta en cuadrado (las de YouTube son 16:9) y se incrusta.
     // Se convierte a PNG porque yt-dlp no reprocesa una miniatura que ya está en el formato
     // de destino, y así el recorte se aplica siempre. WAV no admite portada.
-    if format != AudioFormat::Wav {
+    if !format.is_video() && format != AudioFormat::Wav {
         args.extend([
             "--embed-thumbnail".into(),
             "--convert-thumbnails".into(),
@@ -572,6 +615,30 @@ mod tests {
         );
         // La URL siempre va al final, tras "--".
         assert_eq!(&wav[wav.len() - 2..], ["--", "u"]);
+    }
+
+    #[test]
+    fn video_merges_with_subtitles_and_keeps_16_9_thumbnail() {
+        let t = Target {
+            output_dir: "/m".into(),
+            ..Default::default()
+        };
+        let mp4 = build_args("u", AudioFormat::Mp4, &t, None, None).unwrap();
+        assert!(
+            mp4.windows(2)
+                .any(|w| w == ["--merge-output-format", "mp4"])
+        );
+        assert!(mp4.contains(&"--embed-subs".to_string()));
+        assert!(!mp4.contains(&"-x".to_string()));
+        assert!(!mp4.iter().any(|a| a.contains("crop=")));
+        let mkv = build_args("u", AudioFormat::Video4k, &t, None, None).unwrap();
+        assert!(mkv.windows(2).any(|w| w == ["-f", "bv*+ba/b"]));
+        assert!(
+            mkv.windows(2)
+                .any(|w| w == ["--merge-output-format", "mkv"])
+        );
+        let mp3 = build_args("u", AudioFormat::Mp3, &t, None, None).unwrap();
+        assert!(mp3.windows(3).any(|w| w == ["-x", "--audio-format", "mp3"]));
     }
 
     #[test]

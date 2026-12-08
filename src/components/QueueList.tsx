@@ -1,4 +1,4 @@
-import { Download, formatBytes, formatEta, isActive } from "../downloads";
+import { Download, formatBytes, formatEta, formatShort, isActive } from "../downloads";
 import { Thumb } from "./Thumb";
 
 const STATUS_LABEL: Record<Download["status"], string> = {
@@ -39,7 +39,7 @@ export function QueueList({ downloads, onCancel, onRetry, onReveal }: Props) {
                 {d.status === "downloading" && d.eta != null && ` · quedan ${formatEta(d.eta)}`}
                 {d.status === "processing" && d.step && ` · ${d.step}`}
                 {d.artist && ` · ${d.artist}`}
-                {` · ${d.format.toUpperCase()}`}
+                {` · ${formatShort(d.format)}`}
                 {d.source && ` (origen ${d.source})`}
                 {d.playlist && ` · ${d.playlist}`}
               </span>

@@ -1,4 +1,4 @@
-import { FORMATS, formatEta, sourceLabel } from "../downloads";
+import { AudioFormat, FORMATS, formatEta, formatShort, sourceLabel } from "../downloads";
 import { formatDate } from "../history";
 import {
   Preview,
@@ -45,7 +45,7 @@ export function PreviewCard({ preview, onChange, onConfirm, onDiscard }: Props) 
 
       {lossy && (
         <p className="hint notice">
-          El original es {sourceLabel(lossy)}, con pérdida. Convertirlo a {preview.format.toUpperCase()} no recupera
+          El original es {sourceLabel(lossy)}, con pérdida. Convertirlo a {formatShort(preview.format)} no recupera
           calidad, solo ocupa más. «Máxima calidad · original» guarda ese audio tal cual.
           <button type="button" className="link" onClick={() => onChange({ ...preview, format: "best" })}>
             Usar el original
@@ -194,10 +194,10 @@ function OfficialSuggestion({ item, onToggle }: { item: PreviewItem; onToggle: (
   );
 }
 
-function Downloaded({ date, format }: { date: string; format: string }) {
+function Downloaded({ date, format }: { date: string; format: AudioFormat }) {
   return (
     <span className="tag" title={`Descargada el ${formatDate(date)}`}>
-      Ya la tienes en {format.toUpperCase()}
+      Ya la tienes en {formatShort(format)}
     </span>
   );
 }

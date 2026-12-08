@@ -630,3 +630,10 @@ button.link {
 .preview .actions {
   align-items: center;
 }
+
+.presets-sep {
+  width: 1px;
+  align-self: stretch;
+  margin: 2px 4px;
+  background: var(--border);
+}

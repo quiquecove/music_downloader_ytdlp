@@ -179,7 +179,7 @@ export function lookupQuery(item: PreviewItem): { artist: string; title: string;
 
 /** Hay audio de origen con pérdida y se ha elegido un formato sin pérdida: no gana calidad. */
 export function losslessFromLossy(p: Preview): SourceAudio | null {
-  if (!["flac", "alac", "wav"].includes(p.format)) return null;
+  if (!["flac", "alac", "wav"].includes(p.format)) return null; // Ni original, ni MP3, ni vídeo.
   for (const g of p.groups) for (const i of g.items) if (i.checked && i.source && !i.source.lossless) return i.source;
   return null;
 }

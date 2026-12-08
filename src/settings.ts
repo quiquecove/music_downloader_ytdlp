@@ -17,7 +17,7 @@ export interface Settings {
 }
 
 const KEY = "settings";
-const FORMATS: AudioFormat[] = ["best", "alac", "flac", "mp3", "wav"];
+const FORMATS: AudioFormat[] = ["best", "alac", "flac", "mp3", "wav", "mp4", "video4k"];
 
 export function loadSettings(): Partial<Settings> {
   try {

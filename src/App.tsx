@@ -10,6 +10,7 @@ import {
   YtdlpInfo,
   FORMATS,
   cancelDownload,
+  isVideo,
   defaultOutputDir,
   isActive,
   loadQueue,
@@ -256,9 +257,11 @@ function App() {
 
     const found = groups.filter((g): g is PreviewGroup => g !== null);
     const result: Preview = {
-      groups: preferOfficial
-        ? found
-        : found.map((g) => ({ ...g, items: g.items.map((i) => ({ ...i, official: undefined })) })),
+      // Para vídeo no se busca la versión de YouTube Music: es solo audio con una imagen fija.
+      groups:
+        preferOfficial && !isVideo(format)
+          ? found
+          : found.map((g) => ({ ...g, items: g.items.map((i) => ({ ...i, official: undefined })) })),
       errors,
       format,
       outputDir,
@@ -308,7 +311,7 @@ function App() {
             thumbnail: i.thumbnail ?? g.thumbnail,
             source: sourceLabel(i.source),
             organize: p.organize,
-            lookup: p.musicbrainz ? lookupQuery(i) : null,
+            lookup: p.musicbrainz && !isVideo(p.format) ? lookupQuery(i) : null,
             format: p.format,
             outputDir: p.outputDir,
             cookies: p.cookies,
@@ -494,7 +497,8 @@ function App() {
           autoFocus
         />
         <div className="presets" role="radiogroup" aria-label="Preset">
-          {FORMATS.map((f) => (
+          {FORMATS.map((f) => [
+            f.value === "mp4" && <span key="sep" className="presets-sep" aria-hidden="true" />,
             <button
               key={f.value}
               type="button"
@@ -504,8 +508,8 @@ function App() {
               onClick={() => setFormat(f.value)}
             >
               {f.label}
-            </button>
-          ))}
+            </button>,
+          ])}
         </div>
         {formatHint && <p className="hint">{formatHint}</p>}
         <div className="row">
