@@ -25,6 +25,8 @@ import {
   updateYtdlp,
   ytdlpVersion,
 } from "./downloads";
+import { checkAppUpdate, installAppUpdate } from "./appUpdate";
+import type { Update } from "@tauri-apps/plugin-updater";
 import { HistoryEntry, addEntry, loadHistory, mediaKey, saveHistory } from "./history";
 import { clipboardLinks, linksFromInput } from "./links";
 import {
@@ -83,6 +85,9 @@ function App() {
   const [ytdlp, setYtdlp] = useState<YtdlpInfo | null>(null);
   const [updating, setUpdating] = useState(false);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
+  const [appUpdate, setAppUpdate] = useState<Update | null>(null);
+  /** Progreso de la instalación (undefined = no se está instalando). */
+  const [installing, setInstalling] = useState<number | null | undefined>(undefined);
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [concurrency, setConcurrency] = useState(saved.concurrency ?? 3);
   const [resolving, setResolving] = useState<{ done: number; total: number } | null>(null);
@@ -168,17 +173,41 @@ function App() {
     notify("Descargas terminadas", parts.filter(Boolean).join(" · "));
   }, [busy]);
 
+  // Al abrir, se comprueba en segundo plano si hay una versión nueva de la app.
+  useEffect(() => {
+    const t = setTimeout(() => checkAppUpdate().then(setAppUpdate), 3000);
+    return () => clearTimeout(t);
+  }, []);
+
+  /** Un solo botón para todo: busca versión nueva de la app y actualiza yt-dlp. */
   async function checkUpdate() {
     setUpdating(true);
     setUpdateMessage(null);
     try {
+      const app = await checkAppUpdate();
+      setAppUpdate(app);
       const result = await updateYtdlp();
-      setUpdateMessage(result.changed ? `Actualizado a ${result.version}` : "Ya tienes la última versión");
       setYtdlp(await ytdlpVersion());
+      const parts = [
+        app ? `Hay una versión nueva de la app (${app.version})` : "La app está al día",
+        result.changed ? `yt-dlp actualizado a ${result.version}` : "yt-dlp está al día",
+      ];
+      setUpdateMessage(parts.join(" · "));
     } catch (err) {
       setUpdateMessage(String(err));
     } finally {
       setUpdating(false);
+    }
+  }
+
+  async function installUpdate() {
+    if (!appUpdate) return;
+    setInstalling(0);
+    try {
+      await installAppUpdate(appUpdate, setInstalling);
+    } catch (err) {
+      setInstalling(undefined);
+      setUpdateMessage(`No se pudo actualizar la app: ${err}`);
     }
   }
 
@@ -467,6 +496,31 @@ function App() {
         </div>
       </header>
 
+      {appUpdate && (
+        <div className="card banner">
+          <span className="grow-text">
+            {installing === undefined
+              ? `Hay una versión nueva de Music Downloader (${appUpdate.version}).`
+              : `Descargando la actualización${installing != null ? ` · ${installing} %` : "…"} La app se reiniciará sola.`}
+          </span>
+          {installing === undefined && (
+            <>
+              <button type="button" className="secondary" onClick={() => setAppUpdate(null)}>
+                Más tarde
+              </button>
+              <button
+                type="button"
+                onClick={installUpdate}
+                disabled={busy}
+                title={busy ? "Espera a que terminen las descargas" : undefined}
+              >
+                Actualizar y reiniciar
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       {clipboardOffer && (
         <div className="card banner">
           <span className="grow-text">
@@ -674,7 +728,7 @@ function App() {
           disabled={updating || busy}
           title={busy ? "Espera a que terminen las descargas" : undefined}
         >
-          {updating ? "Buscando…" : "Buscar actualización"}
+          {updating ? "Buscando…" : "Buscar actualizaciones"}
         </button>
         {updateMessage && <span>{updateMessage}</span>}
         <label className="inline footer-option">

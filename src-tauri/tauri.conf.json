@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Music Downloader",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "com.quiquecove.musicdownloader",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -45,5 +45,16 @@
       "hardenedRuntime": false
     },
     "shortDescription": "Descarga música con yt-dlp"
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVEMTRDRDkxNzE5REIyMDgKUldRSXNwMXhrYzBVWGFBWkRvKzJTa2dMZmh3VjM0YytVK2NDTi82T3NvNVR6L3F6bENMWklucWsK",
+      "endpoints": [
+        "https://github.com/quiquecove/music_downloader_ytdlp/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

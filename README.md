@@ -91,6 +91,18 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 - **Cola persistente**: si cierras la app a medias, la cola se retoma al abrirla.
 - **Actualizar yt-dlp** desde el pie de la ventana, sin reinstalar la app.
 
+## Actualizaciones automáticas
+
+La app comprueba al abrirse (y con «Buscar actualizaciones») si hay una release nueva en GitHub y ofrece «Actualizar y reiniciar».
+
+Para publicar una versión:
+
+1. Sube la versión en `package.json`, `src-tauri/Cargo.toml` y `src-tauri/tauri.conf.json`.
+2. Crea y sube una etiqueta: `git tag v0.3.0 && git push origin v0.3.0`.
+3. GitHub Actions compila en los tres sistemas, firma los paquetes y publica la release con `latest.json`.
+
+La firma usa la clave de `~/.tauri/music-downloader.key` (en el Mac de Quique). En GitHub › Settings › Secrets and variables › Actions tienen que existir los secretos `TAURI_SIGNING_PRIVATE_KEY` (el contenido de esa clave) y `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (vacío). Si se pierde la clave, las apps instaladas ya no aceptarán actualizaciones.
+
 ## Estructura
 
 ```
