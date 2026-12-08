@@ -86,12 +86,15 @@ fi
 
 # Lo que usa yt-dlp con nuestras opciones: extraer y convertir audio (-x), metadatos,
 # capítulos (ffmetadata), portadas (convertir a PNG, recortar e incrustar) y remux de m4a/ts.
-DECODERS=aac,aac_latm,alac,flac,mp3,mp3float,opus,vorbis,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,mjpeg,png,webp,bmp,gif
-ENCODERS=aac,alac,flac,libmp3lame,pcm_s16le,pcm_s24le,pcm_s32le,png,mjpeg
-MUXERS=adts,flac,ipod,mp4,mov,matroska,webm,mp3,ogg,opus,wav,image2,image2pipe,ffmetadata,null
-DEMUXERS=aac,flac,mov,matroska,mp3,ogg,wav,mpegts,flv,hls,image2,png_pipe,jpeg_pipe,webp_pipe,bmp_pipe,gif,ffmetadata,concat
-PARSERS=aac,aac_latm,flac,mpegaudio,opus,vorbis,png,mjpeg,webp
-BSFS=aac_adtstoasc,extract_extradata,null
+# Para vídeo (MP4/MKV) solo se copia: hacen falta parsers y filtros de bitstream, no códecs
+# de vídeo (salvo VP9, que ffmpeg necesita para meterlo en MP4), más los subtítulos
+# (WebVTT/SRT/ASS de origen; movtext dentro de MP4).
+DECODERS=aac,aac_latm,alac,flac,mp3,mp3float,opus,vorbis,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,mjpeg,png,webp,bmp,gif,vp9,webvtt,subrip,srt,ass,ssa,movtext
+ENCODERS=aac,alac,flac,libmp3lame,pcm_s16le,pcm_s24le,pcm_s32le,png,mjpeg,webvtt,subrip,srt,ass,ssa,movtext
+MUXERS=adts,flac,ipod,mp4,mov,matroska,webm,mp3,ogg,opus,wav,image2,image2pipe,ffmetadata,null,webvtt,srt,ass
+DEMUXERS=aac,flac,mov,matroska,mp3,ogg,wav,mpegts,flv,hls,image2,png_pipe,jpeg_pipe,webp_pipe,bmp_pipe,gif,ffmetadata,concat,webvtt,srt,ass
+PARSERS=aac,aac_latm,flac,mpegaudio,opus,vorbis,png,mjpeg,webp,h264,hevc,vp8,vp9,av1
+BSFS=aac_adtstoasc,extract_extradata,null,mjpeg2jpeg,vp9_superframe,vp9_superframe_split,h264_mp4toannexb,hevc_mp4toannexb,av1_frame_merge,av1_frame_split
 FILTERS=aresample,aformat,anull,atrim,crop,scale,format,null,copy,setpts,asetpts,volume
 PROTOCOLS=file,pipe,concat
 
