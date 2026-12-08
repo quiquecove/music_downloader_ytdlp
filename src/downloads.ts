@@ -3,9 +3,9 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 export type AudioFormat = "best" | "mp3" | "flac" | "wav";
 
 export const FORMATS: { value: AudioFormat; label: string; hint: string }[] = [
-  { value: "best", label: "Original (máxima calidad)", hint: "Sin recodificar. Normalmente Opus o AAC." },
-  { value: "flac", label: "FLAC", hint: "Sin pérdida respecto al original, pero no mejora el sonido." },
-  { value: "wav", label: "WAV", hint: "Sin comprimir. Archivos muy grandes." },
+  { value: "best", label: "Original (máxima calidad)", hint: "Sin recodificar. Normalmente Opus o AAC. Con portada y metadatos." },
+  { value: "flac", label: "FLAC", hint: "Sin pérdida respecto al original, con portada. No mejora el sonido." },
+  { value: "wav", label: "WAV", hint: "Sin comprimir y sin portada (WAV no la admite). Mejor FLAC." },
   { value: "mp3", label: "MP3 (VBR máx.)", hint: "Máxima compatibilidad. Recodifica con pérdida." },
 ];
 
@@ -27,12 +27,17 @@ export type DownloadEvent =
   | { event: "failed"; data: { message: string } }
   | { event: "cancelled" };
 
-export type DownloadStatus = "starting" | "downloading" | "processing" | "done" | "error" | "cancelled";
+export type DownloadStatus = "queued" | "starting" | "downloading" | "processing" | "done" | "error" | "cancelled";
 
 export interface Download {
   id: number;
   url: string;
   format: AudioFormat;
+  outputDir: string;
+  /** Nombre de la playlist: las canciones se guardan en una subcarpeta con ese nombre. */
+  playlist: string | null;
+  /** Posición en la playlist, para numerar los archivos. */
+  index: number | null;
   title: string | null;
   status: DownloadStatus;
   percent: number | null;
@@ -47,17 +52,60 @@ export function defaultOutputDir(): Promise<string> {
   return invoke<string>("default_output_dir");
 }
 
-export function startDownload(
-  id: number,
-  url: string,
-  format: AudioFormat,
-  outputDir: string,
-  onEvent: (e: DownloadEvent) => void,
-): Promise<void> {
+export function startDownload(d: Download, onEvent: (e: DownloadEvent) => void): Promise<void> {
   const channel = new Channel<DownloadEvent>();
   channel.onmessage = onEvent;
-  return invoke("start_download", { id, url, format, outputDir, onEvent: channel });
+  return invoke("start_download", {
+    id: d.id,
+    url: d.url,
+    format: d.format,
+    target: { outputDir: d.outputDir, subfolder: d.playlist, index: d.index },
+    onEvent: channel,
+  });
 }
+
+export interface PlaylistEntry {
+  url: string;
+  title: string | null;
+  index: number;
+  duration: number | null;
+}
+
+export type Resolved =
+  | { kind: "single"; url: string; title: string | null; duration: number | null }
+  | { kind: "playlist"; title: string | null; entries: PlaylistEntry[] };
+
+/** Pregunta a yt-dlp si la URL es una canción o una playlist, sin descargar nada. */
+export function resolveUrl(url: string): Promise<Resolved> {
+  return invoke<Resolved>("resolve_url", { url });
+}
+
+export function newDownload(
+  id: number,
+  fields: Pick<Download, "url" | "format" | "outputDir"> & Partial<Pick<Download, "playlist" | "index" | "title">>,
+): Download {
+  return {
+    playlist: null,
+    index: null,
+    title: null,
+    ...fields,
+    id,
+    status: "queued",
+    percent: null,
+    speed: null,
+    eta: null,
+    step: null,
+    path: null,
+    error: null,
+  };
+}
+
+/** Vuelve a poner en cola una descarga fallida o cancelada. */
+export function requeue(d: Download): Download {
+  return { ...d, status: "queued", percent: null, speed: null, eta: null, step: null, path: null, error: null };
+}
+
+export const isActive = (d: Download) => d.status === "starting" || d.status === "downloading" || d.status === "processing";
 
 export function cancelDownload(id: number): Promise<void> {
   return invoke("cancel_download", { id });
@@ -65,6 +113,8 @@ export function cancelDownload(id: number): Promise<void> {
 
 /** Aplica un evento del backend al estado de una descarga. */
 export function reduce(d: Download, e: DownloadEvent): Download {
+  // Un evento tardío no debe resucitar una descarga cancelada.
+  if (d.status === "cancelled" && e.event !== "cancelled") return d;
   switch (e.event) {
     case "title":
       return { ...d, title: e.data.title };

@@ -14,7 +14,7 @@ Stack: [Tauri 2](https://v2.tauri.app) + React + TypeScript. La app lleva dentro
 
 ## Requisitos
 
-- Node.js 20 o superior
+- Node.js 22.12 o superior (Vite 8 no funciona con versiones anteriores)
 - Rust estable (`rustup`)
 - Las [dependencias de sistema de Tauri](https://v2.tauri.app/start/prerequisites/) para tu SO
   (en Windows, WebView2 y las Build Tools de Visual Studio; en macOS, Xcode Command Line Tools)
@@ -50,6 +50,7 @@ src/                   Frontend React
   downloads.ts         Tipos, llamadas al backend y reducer de eventos
 src-tauri/src/
   download.rs          Lanza yt-dlp, parsea su progreso y lo envía por un Channel
+  resolve.rs           Detecta si una URL es canción o playlist (yt-dlp --flat-playlist -J)
 scripts/
   fetch-sidecars.mjs   Descarga los binarios por plataforma
 ```
@@ -57,8 +58,9 @@ scripts/
 ## Hoja de ruta
 
 1. ✅ Prototipo: una URL, barra de progreso real, cancelar
-2. Cola de descargas y playlists
-3. Selector de calidad, ajustes, carátula incrustada, cookies de navegador
-4. Instaladores con GitHub Actions y actualización automática de yt-dlp
+2. ✅ Cola de descargas (paralelo configurable, reintentar, cancelar) y playlists numeradas en su carpeta
+3. Presets (MP3 simple, CD), carátula incrustada, cookies de navegador
+4. Instaladores para macOS, Windows y Linux con GitHub Actions y actualización automática de yt-dlp
+5. (Opcional) Vídeo: MP4 y 4K con subtítulos
 
 Úsala solo con contenido que tengas derecho a descargar.

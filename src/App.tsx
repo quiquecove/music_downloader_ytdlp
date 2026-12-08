@@ -5,11 +5,16 @@ import {
   AudioFormat,
   Download,
   FORMATS,
+  Resolved,
   cancelDownload,
   defaultOutputDir,
   formatBytes,
   formatEta,
+  isActive,
+  newDownload,
   reduce,
+  requeue,
+  resolveUrl,
   startDownload,
 } from "./downloads";
 import { Theme, applyTheme, loadTheme } from "./theme";
@@ -22,6 +27,7 @@ const THEMES: { value: Theme; label: string }[] = [
 ];
 
 const STATUS_LABEL: Record<Download["status"], string> = {
+  queued: "En cola",
   starting: "Preparando…",
   downloading: "Descargando",
   processing: "Procesando",
@@ -30,15 +36,30 @@ const STATUS_LABEL: Record<Download["status"], string> = {
   cancelled: "Cancelado",
 };
 
+const CONCURRENCY_KEY = "concurrency";
+
+function loadConcurrency(): number {
+  const n = Number(localStorage.getItem(CONCURRENCY_KEY));
+  return n >= 1 && n <= 5 ? n : 3;
+}
+
+type PendingPlaylist = Extract<Resolved, { kind: "playlist" }> & { format: AudioFormat; outputDir: string };
+
 function App() {
   const [url, setUrl] = useState("");
   const [format, setFormat] = useState<AudioFormat>("best");
   const [outputDir, setOutputDir] = useState("");
   const [downloads, setDownloads] = useState<Download[]>([]);
   const [theme, setTheme] = useState<Theme>(loadTheme);
+  const [concurrency, setConcurrency] = useState(loadConcurrency);
+  const [resolving, setResolving] = useState(false);
+  const [resolveError, setResolveError] = useState<string | null>(null);
+  const [pending, setPending] = useState<PendingPlaylist | null>(null);
   const nextId = useRef(1);
+  const started = useRef(new Set<number>());
 
   useEffect(() => applyTheme(theme), [theme]);
+  useEffect(() => localStorage.setItem(CONCURRENCY_KEY, String(concurrency)), [concurrency]);
 
   useEffect(() => {
     defaultOutputDir().then(setOutputDir).catch(() => setOutputDir(""));
@@ -46,6 +67,27 @@ function App() {
 
   const update = (id: number, fn: (d: Download) => Download) =>
     setDownloads((list) => list.map((d) => (d.id === id ? fn(d) : d)));
+
+  // Planificador: arranca descargas de la cola hasta llenar los huecos libres.
+  useEffect(() => {
+    const free = concurrency - downloads.filter(isActive).length;
+    if (free <= 0) return;
+    const next = downloads.filter((d) => d.status === "queued" && !started.current.has(d.id)).slice(0, free);
+    if (next.length === 0) return;
+
+    next.forEach((d) => started.current.add(d.id));
+    setDownloads((list) => list.map((d) => (next.some((n) => n.id === d.id) ? { ...d, status: "starting" } : d)));
+
+    for (const d of next) {
+      startDownload(d, (ev) => update(d.id, (cur) => reduce(cur, ev))).catch((err) =>
+        update(d.id, (cur) => ({ ...cur, status: "error", error: String(err) })),
+      );
+    }
+  }, [downloads, concurrency]);
+
+  function enqueue(items: Download[]) {
+    setDownloads((list) => [...list, ...items]);
+  }
 
   async function chooseFolder() {
     const dir = await open({ directory: true, defaultPath: outputDir || undefined });
@@ -55,33 +97,74 @@ function App() {
   async function submit(e: FormEvent) {
     e.preventDefault();
     const target = url.trim();
-    if (!target || !outputDir) return;
+    if (!target || !outputDir || resolving) return;
 
-    const id = nextId.current++;
-    const download: Download = {
-      id,
-      url: target,
-      format,
-      title: null,
-      status: "starting",
-      percent: null,
-      speed: null,
-      eta: null,
-      step: null,
-      path: null,
-      error: null,
-    };
-    setDownloads((list) => [download, ...list]);
-    setUrl("");
-
+    setResolving(true);
+    setResolveError(null);
     try {
-      await startDownload(id, target, format, outputDir, (ev) => update(id, (d) => reduce(d, ev)));
+      const info = await resolveUrl(target);
+      if (info.kind === "single") {
+        enqueue([newDownload(nextId.current++, { url: info.url, title: info.title, format, outputDir })]);
+      } else {
+        setPending({ ...info, format, outputDir });
+      }
+      setUrl("");
     } catch (err) {
-      update(id, (d) => ({ ...d, status: "error", error: String(err) }));
+      setResolveError(String(err));
+    } finally {
+      setResolving(false);
     }
   }
 
-  const active = (d: Download) => ["starting", "downloading", "processing"].includes(d.status);
+  function confirmPlaylist() {
+    if (!pending) return;
+    const folder = pending.title ?? "Playlist";
+    enqueue(
+      pending.entries.map((entry) =>
+        newDownload(nextId.current++, {
+          url: entry.url,
+          title: entry.title,
+          format: pending.format,
+          outputDir: pending.outputDir,
+          playlist: folder,
+          index: entry.index,
+        }),
+      ),
+    );
+    setPending(null);
+  }
+
+  function cancel(d: Download) {
+    if (d.status === "queued") {
+      update(d.id, (cur) => ({ ...cur, status: "cancelled" }));
+    } else {
+      cancelDownload(d.id);
+    }
+  }
+
+  function cancelAll() {
+    downloads.filter((d) => d.status === "queued" || isActive(d)).forEach(cancel);
+  }
+
+  // Al reintentar se usa un id nuevo para que los eventos tardíos del intento anterior no lo pisen.
+  function retry(d: Download) {
+    const id = nextId.current++;
+    update(d.id, (cur) => ({ ...requeue(cur), id }));
+  }
+
+  function retryFailed() {
+    downloads.filter((d) => d.status === "error" || d.status === "cancelled").forEach(retry);
+  }
+
+  function clearFinished() {
+    setDownloads((list) => list.filter((d) => d.status !== "done" && d.status !== "cancelled"));
+  }
+
+  const count = (s: Download["status"][]) => downloads.filter((d) => s.includes(d.status)).length;
+  const running = count(["starting", "downloading", "processing"]);
+  const queued = count(["queued"]);
+  const done = count(["done"]);
+  const failed = count(["error", "cancelled"]);
   const formatHint = FORMATS.find((f) => f.value === format)?.hint;
 
   return (
@@ -89,7 +172,9 @@ function App() {
       <header>
         <div>
           <h1>Music Downloader</h1>
-          <p className="subtitle">Pega un enlace de YouTube, SoundCloud o cualquier web compatible con yt-dlp.</p>
+          <p className="subtitle">
+            Pega un enlace de una canción o una playlist de YouTube, SoundCloud o cualquier web compatible con yt-dlp.
+          </p>
         </div>
         <div className="theme" role="group" aria-label="Tema">
           {THEMES.map((t) => (
@@ -110,7 +195,7 @@ function App() {
         <input
           className="url"
           type="text"
-          placeholder="https://www.youtube.com/watch?v=…"
+          placeholder="Enlace de una canción o de una playlist"
           value={url}
           onChange={(e) => setUrl(e.currentTarget.value)}
           autoFocus
@@ -137,10 +222,70 @@ function App() {
           </label>
         </div>
         {formatHint && <p className="hint">{formatHint}</p>}
-        <button type="submit" disabled={!url.trim() || !outputDir}>
-          Descargar
+        <button type="submit" disabled={!url.trim() || !outputDir || resolving}>
+          {resolving ? "Analizando enlace…" : "Añadir a la cola"}
         </button>
+        {resolveError && <p className="error">{resolveError}</p>}
       </form>
+
+      {pending && (
+        <div className="card playlist-confirm">
+          <div>
+            <strong>{pending.title ?? "Playlist"}</strong>
+            <span className="meta">
+              {pending.entries.length} canciones · se guardarán numeradas en la carpeta «{pending.title ?? "Playlist"}»
+            </span>
+          </div>
+          <div className="actions">
+            <button type="button" className="secondary" onClick={() => setPending(null)}>
+              Descartar
+            </button>
+            <button type="button" onClick={confirmPlaylist}>
+              Añadir {pending.entries.length} canciones
+            </button>
+          </div>
+        </div>
+      )}
+
+      {downloads.length > 0 && (
+        <div className="toolbar">
+          <span className="meta">
+            {[
+              running && `${running} descargando`,
+              queued && `${queued} en cola`,
+              done && `${done} completadas`,
+              failed && `${failed} con error o canceladas`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+          <label className="inline">
+            A la vez
+            <select value={concurrency} onChange={(e) => setConcurrency(Number(e.currentTarget.value))}>
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          {failed > 0 && (
+            <button className="secondary" onClick={retryFailed}>
+              Reintentar
+            </button>
+          )}
+          {(running > 0 || queued > 0) && (
+            <button className="secondary" onClick={cancelAll}>
+              Cancelar todo
+            </button>
+          )}
+          {(done > 0 || downloads.some((d) => d.status === "cancelled")) && (
+            <button className="secondary" onClick={clearFinished}>
+              Limpiar
+            </button>
+          )}
+        </div>
+      )}
 
       <section className="list">
         {downloads.length === 0 && <p className="empty">Aún no hay descargas.</p>}
@@ -148,18 +293,27 @@ function App() {
           <article key={d.id} className={`card item ${d.status}`}>
             <div className="item-head">
               <div className="item-title">
-                <strong>{d.title ?? d.url}</strong>
+                <strong>
+                  {d.index != null && <span className="index">{String(d.index).padStart(2, "0")}</span>}
+                  {d.title ?? d.url}
+                </strong>
                 <span className="meta">
                   {STATUS_LABEL[d.status]}
                   {d.status === "downloading" && d.speed != null && ` · ${formatBytes(d.speed)}/s`}
                   {d.status === "downloading" && d.eta != null && ` · quedan ${formatEta(d.eta)}`}
                   {d.status === "processing" && d.step && ` · ${d.step}`}
                   {` · ${d.format.toUpperCase()}`}
+                  {d.playlist && ` · ${d.playlist}`}
                 </span>
               </div>
-              {active(d) && (
-                <button className="secondary" onClick={() => cancelDownload(d.id)}>
+              {(d.status === "queued" || isActive(d)) && (
+                <button className="secondary" onClick={() => cancel(d)}>
                   Cancelar
+                </button>
+              )}
+              {(d.status === "error" || d.status === "cancelled") && (
+                <button className="secondary" onClick={() => retry(d)}>
+                  Reintentar
                 </button>
               )}
               {d.status === "done" && d.path && (
@@ -168,7 +322,7 @@ function App() {
                 </button>
               )}
             </div>
-            {active(d) && (
+            {isActive(d) && (
               <div className={`bar ${d.percent == null ? "indeterminate" : ""}`}>
                 <div style={{ width: `${d.percent ?? 30}%` }} />
               </div>

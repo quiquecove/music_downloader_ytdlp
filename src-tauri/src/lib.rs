@@ -1,4 +1,5 @@
 mod download;
+mod resolve;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -11,6 +12,7 @@ pub fn run() {
             download::default_output_dir,
             download::start_download,
             download::cancel_download,
+            resolve::resolve_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
