@@ -238,7 +238,7 @@ impl Target {
 }
 
 /// Coletillas que se quitan del título: "(Official Music Video)", "[Lyrics]", "(Visualizer)"…
-pub const TITLE_NOISE: &str = r"(?i)\s*[\(\[](?:official\s+)?(?:music\s+)?(?:video|audio|visuali[sz]er|lyrics?|lyric\s+video|letra|videoclip|video\s+oficial|audio\s+oficial|clip\s+oficial|hd|hq|4k)(?:\s+oficial)?[\)\]]";
+pub const TITLE_NOISE: &str = r"(?i)\s*[\(\[](?:official\s+)?(?:music\s+)?(?:video|audio|visuali[sz]er|lyrics?|lyric\s+video|letra|videoclip|video\s+oficial|audio\s+oficial|clip\s+oficial|hd|hq|4k)(?:\s+remaster(?:ed)?)?(?:\s+oficial)?[\)\]]";
 
 /// Marca que se antepone al título cuando ya hay artista, para que no se vuelva a partir.
 const HAS_ARTIST: &str = "MDL_HAS_ARTIST";

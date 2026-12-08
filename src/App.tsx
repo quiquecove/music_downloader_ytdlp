@@ -291,9 +291,16 @@ function App() {
         const done = (official: Official) =>
           setPreview((p) => p && updateItem(p, g.key, i, (it) => ({ ...it, official })));
         searchMusic(officialQuery(item), cookies)
-          .then((results) => {
+          .then(async (results) => {
             const entry = pickOfficial(item, results);
-            done(entry ? { state: "found", entry } : { state: "none" });
+            if (!entry) return done({ state: "none" });
+            // La búsqueda "plana" no trae duración, artista ni canal: se lee la canción elegida.
+            const info = await resolveUrl(entry.url, cookies).catch(() => null);
+            if (info?.kind !== "single") return done({ state: "found", entry });
+            const full = { ...entry, ...info, title: info.title ?? entry.title, index: 0 };
+            // Si dura muy distinto (más de 1 min) probablemente es otra canción o un remix.
+            const off = item.duration != null && full.duration != null && Math.abs(item.duration - full.duration) > 60;
+            done(off ? { state: "none" } : { state: "found", entry: full });
           })
           .catch(() => done({ state: "none" }));
       });
