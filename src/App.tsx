@@ -10,6 +10,7 @@ import {
   YtdlpInfo,
   FORMATS,
   cancelDownload,
+  isVideo,
   defaultOutputDir,
   isActive,
   loadQueue,
@@ -18,16 +19,30 @@ import {
   requeue,
   resolveUrl,
   saveQueue,
+  searchMusic,
+  sourceLabel,
   startDownload,
   updateYtdlp,
   ytdlpVersion,
 } from "./downloads";
 import { HistoryEntry, addEntry, loadHistory, mediaKey, saveHistory } from "./history";
 import { clipboardLinks, linksFromInput } from "./links";
-import { Preview, PreviewGroup, needsConfirmation, queueKey, toGroup } from "./preview";
+import {
+  Preview,
+  PreviewGroup,
+  Official,
+  needsConfirmation,
+  lookupQuery,
+  officialQuery,
+  pickOfficial,
+  queueKey,
+  toGroup,
+  updateItem,
+} from "./preview";
 import { loadSettings, saveSettings } from "./settings";
 import { Theme, applyTheme, loadTheme } from "./theme";
 import { HistoryList } from "./components/HistoryList";
+import { InfoView } from "./components/InfoView";
 import { PreviewCard } from "./components/PreviewCard";
 import { QueueList } from "./components/QueueList";
 import "./App.css";
@@ -61,6 +76,9 @@ function App() {
   const [outputDir, setOutputDir] = useState(saved.outputDir ?? "");
   const [cookies, setCookies] = useState(saved.cookies ?? "");
   const [watchClipboard, setWatchClipboard] = useState(saved.watchClipboard ?? true);
+  const [organize, setOrganize] = useState(saved.organize ?? false);
+  const [preferOfficial, setPreferOfficial] = useState(saved.preferOfficial ?? true);
+  const [musicbrainz, setMusicbrainz] = useState(saved.musicbrainz ?? true);
   const [downloads, setDownloads] = useState<Download[]>(restoredQueue);
   const [ytdlp, setYtdlp] = useState<YtdlpInfo | null>(null);
   const [updating, setUpdating] = useState(false);
@@ -72,7 +90,7 @@ function App() {
   const [clipboardOffer, setClipboardOffer] = useState<string[] | null>(null);
   const [dragging, setDragging] = useState(false);
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
-  const [view, setView] = useState<"queue" | "history">("queue");
+  const [view, setView] = useState<"queue" | "history" | "info">("queue");
   const nextId = useRef(Math.max(0, ...restoredQueue.map((d) => d.id)) + 1);
   const batch = useRef({ done: 0, failed: 0 });
   const started = useRef(new Set<number>());
@@ -84,8 +102,9 @@ function App() {
   useEffect(() => saveHistory(history), [history]);
   useEffect(() => applyTheme(theme), [theme]);
   useEffect(
-    () => saveSettings({ format, outputDir, cookies, concurrency, watchClipboard }),
-    [format, outputDir, cookies, concurrency, watchClipboard],
+    () =>
+      saveSettings({ format, outputDir, cookies, concurrency, watchClipboard, organize, preferOfficial, musicbrainz }),
+    [format, outputDir, cookies, concurrency, watchClipboard, organize, preferOfficial, musicbrainz],
   );
   useEffect(() => saveQueue(downloads), [downloads]);
 
@@ -237,12 +256,19 @@ function App() {
     await Promise.all(Array.from({ length: Math.min(RESOLVE_PARALLEL, links.length) }, worker));
     setResolving(null);
 
+    const found = groups.filter((g): g is PreviewGroup => g !== null);
     const result: Preview = {
-      groups: groups.filter((g): g is PreviewGroup => g !== null),
+      // Para vídeo no se busca la versión de YouTube Music: es solo audio con una imagen fija.
+      groups:
+        preferOfficial && !isVideo(format)
+          ? found
+          : found.map((g) => ({ ...g, items: g.items.map((i) => ({ ...i, official: undefined })) })),
       errors,
       format,
       outputDir,
       cookies,
+      organize,
+      musicbrainz,
     };
     const current = previewRef.current;
     if (current) {
@@ -254,6 +280,24 @@ function App() {
       enqueue(toDownloads(result));
     }
     if (errors.length < links.length) setUrl("");
+    if (current || needsConfirmation(result)) searchOfficials(result.groups, cookies);
+  }
+
+  /** Busca en segundo plano la versión oficial de los vídeos de la vista previa. */
+  function searchOfficials(groups: PreviewGroup[], cookies: string) {
+    for (const g of groups) {
+      g.items.forEach((item, i) => {
+        if (item.official?.state !== "searching") return;
+        const done = (official: Official) =>
+          setPreview((p) => p && updateItem(p, g.key, i, (it) => ({ ...it, official })));
+        searchMusic(officialQuery(item), cookies)
+          .then((results) => {
+            const entry = pickOfficial(item, results);
+            done(entry ? { state: "found", entry } : { state: "none" });
+          })
+          .catch(() => done({ state: "none" }));
+      });
+    }
   }
 
   function toDownloads(p: Preview): Download[] {
@@ -266,6 +310,9 @@ function App() {
             title: i.title,
             artist: i.artist,
             thumbnail: i.thumbnail ?? g.thumbnail,
+            source: sourceLabel(i.source),
+            organize: p.organize,
+            lookup: p.musicbrainz && !isVideo(p.format) ? lookupQuery(i) : null,
             format: p.format,
             outputDir: p.outputDir,
             cookies: p.cookies,
@@ -451,7 +498,8 @@ function App() {
           autoFocus
         />
         <div className="presets" role="radiogroup" aria-label="Preset">
-          {FORMATS.map((f) => (
+          {FORMATS.map((f) => [
+            f.value === "mp4" && <span key="sep" className="presets-sep" aria-hidden="true" />,
             <button
               key={f.value}
               type="button"
@@ -461,8 +509,8 @@ function App() {
               onClick={() => setFormat(f.value)}
             >
               {f.label}
-            </button>
-          ))}
+            </button>,
+          ])}
         </div>
         {formatHint && <p className="hint">{formatHint}</p>}
         <div className="row">
@@ -484,6 +532,24 @@ function App() {
                 Cambiar
               </button>
             </div>
+          </label>
+        </div>
+        <div className="options">
+          <label className="inline check">
+            <input type="checkbox" checked={organize} onChange={(e) => setOrganize(e.currentTarget.checked)} />
+            Ordenar en carpetas Artista/Álbum
+          </label>
+          <label className="inline check">
+            <input
+              type="checkbox"
+              checked={preferOfficial}
+              onChange={(e) => setPreferOfficial(e.currentTarget.checked)}
+            />
+            Buscar la versión oficial de YouTube Music
+          </label>
+          <label className="inline check" title="Álbum, fecha y número de pista de la base de datos libre MusicBrainz">
+            <input type="checkbox" checked={musicbrainz} onChange={(e) => setMusicbrainz(e.currentTarget.checked)} />
+            Completar metadatos con MusicBrainz
           </label>
         </div>
         {cookies && (
@@ -532,7 +598,17 @@ function App() {
         >
           Historial{history.length > 0 && ` (${history.length})`}
         </button>
+        <button
+          role="tab"
+          aria-selected={view === "info"}
+          className={view === "info" ? "selected" : ""}
+          onClick={() => setView("info")}
+        >
+          Información
+        </button>
       </nav>
+
+      {view === "info" && <InfoView ytdlpVersion={ytdlp?.version ?? null} />}
 
       {view === "history" && (
         <HistoryList history={history} onReveal={reveal} onRedownload={redownload} onClear={clearHistory} />

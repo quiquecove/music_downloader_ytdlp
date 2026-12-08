@@ -1,4 +1,5 @@
 mod download;
+mod musicbrainz;
 mod resolve;
 mod updater;
 
@@ -16,6 +17,7 @@ pub fn run() {
             download::start_download,
             download::cancel_download,
             resolve::resolve_url,
+            resolve::search_music,
             updater::ytdlp_version,
             updater::update_ytdlp,
         ])

@@ -1,14 +1,16 @@
 //! Lanza yt-dlp como sidecar y traduce su salida a eventos que entiende el frontend.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
-use tauri_plugin_shell::process::{Command, CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
+use tauri_plugin_shell::process::{Command, CommandChild, CommandEvent};
+
+use crate::musicbrainz::{self, Tags};
 
 /// Prefijos que inyectamos en las plantillas de yt-dlp para reconocer nuestras líneas.
 const PROGRESS: &str = "MDL_PROGRESS|";
@@ -18,7 +20,11 @@ const DONE: &str = "MDL_DONE|";
 
 /// Descargas en curso, por id asignado en el frontend. Sirve para poder cancelarlas.
 #[derive(Default)]
-pub struct Downloads(Mutex<HashMap<u32, CommandChild>>);
+pub struct Downloads {
+    children: Mutex<HashMap<u32, CommandChild>>,
+    /// Descargas que aún buscan metadatos (todavía sin proceso de yt-dlp).
+    pending: Mutex<HashSet<u32>>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -30,6 +36,11 @@ pub enum AudioFormat {
     /// Apple Lossless (.m4a): sin pérdida y con portada visible en Apple Music, Finder e iPhone.
     Alac,
     Wav,
+    /// Vídeo H.264 + AAC hasta 1080p en MP4: se ve en cualquier sitio (QuickTime, iPhone, TV).
+    Mp4,
+    /// La máxima resolución (4K, VP9/AV1) en MKV, con subtítulos.
+    #[serde(rename = "video4k")]
+    Video4k,
 }
 
 impl AudioFormat {
@@ -40,6 +51,24 @@ impl AudioFormat {
             AudioFormat::Flac => "flac",
             AudioFormat::Alac => "alac",
             AudioFormat::Wav => "wav",
+            AudioFormat::Mp4 => "mp4",
+            AudioFormat::Video4k => "mkv",
+        }
+    }
+
+    fn is_video(self) -> bool {
+        matches!(self, AudioFormat::Mp4 | AudioFormat::Video4k)
+    }
+
+    /// Selector de formatos de yt-dlp.
+    fn selector(self) -> &'static str {
+        match self {
+            // H.264 + AAC si existe; si no, lo mejor hasta 1080p (ffmpeg lo mete en MP4 igualmente).
+            AudioFormat::Mp4 => {
+                "bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=1080]+ba/b[height<=1080]/b"
+            }
+            AudioFormat::Video4k => "bv*+ba/b",
+            _ => "bestaudio/best",
         }
     }
 }
@@ -48,7 +77,9 @@ impl AudioFormat {
 #[serde(tag = "event", content = "data", rename_all = "camelCase")]
 pub enum DownloadEvent {
     #[serde(rename_all = "camelCase")]
-    Title { title: String },
+    Title {
+        title: String,
+    },
     #[serde(rename_all = "camelCase")]
     Progress {
         percent: Option<f64>,
@@ -58,11 +89,17 @@ pub enum DownloadEvent {
         eta: Option<f64>,
     },
     #[serde(rename_all = "camelCase")]
-    Processing { step: String },
+    Processing {
+        step: String,
+    },
     #[serde(rename_all = "camelCase")]
-    Finished { path: String },
+    Finished {
+        path: String,
+    },
     #[serde(rename_all = "camelCase")]
-    Failed { message: String },
+    Failed {
+        message: String,
+    },
     Cancelled,
 }
 
@@ -75,15 +112,28 @@ fn sidecar_dir() -> Result<PathBuf, String> {
 }
 
 pub(crate) fn sidecar_path(name: &str) -> Result<PathBuf, String> {
-    let file = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    let file = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
     Ok(sidecar_dir()?.join(file))
 }
 
 /// yt-dlp actualizado por el usuario desde la app (ver `updater.rs`). Vive en la carpeta de
 /// datos de la app porque la del ejecutable puede no ser escribible.
 pub fn updated_ytdlp_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let file = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
-    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("bin").join(file))
+    let file = if cfg!(windows) {
+        "yt-dlp.exe"
+    } else {
+        "yt-dlp"
+    };
+    Ok(app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("bin")
+        .join(file))
 }
 
 /// Comando para lanzar yt-dlp: el actualizado si existe, si no el que viaja con la app.
@@ -94,11 +144,15 @@ pub fn ytdlp(app: &AppHandle) -> Result<Command, String> {
     } else {
         app.shell().sidecar("yt-dlp").map_err(|e| e.to_string())?
     };
-    Ok(command.env("PYTHONIOENCODING", "utf-8").env("PYTHONUTF8", "1"))
+    Ok(command
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("PYTHONUTF8", "1"))
 }
 
 /// Navegadores de los que yt-dlp sabe leer cookies.
-const BROWSERS: &[&str] = &["brave", "chrome", "chromium", "edge", "firefox", "opera", "safari", "vivaldi", "whale"];
+const BROWSERS: &[&str] = &[
+    "brave", "chrome", "chromium", "edge", "firefox", "opera", "safari", "vivaldi", "whale",
+];
 
 /// `--cookies-from-browser`, para contenido que pide sesión (p. ej. YouTube Music Premium).
 pub fn cookies_args(browser: Option<&str>) -> Result<Vec<String>, String> {
@@ -112,7 +166,10 @@ pub fn cookies_args(browser: Option<&str>) -> Result<Vec<String>, String> {
 /// Argumentos para que yt-dlp use el Deno que viaja con la app (necesario para YouTube).
 pub fn js_runtime_args() -> Result<Vec<String>, String> {
     let deno = sidecar_path("deno")?;
-    Ok(vec!["--js-runtimes".into(), format!("deno:{}", deno.to_string_lossy())])
+    Ok(vec![
+        "--js-runtimes".into(),
+        format!("deno:{}", deno.to_string_lossy()),
+    ])
 }
 
 /// Quita los caracteres que no valen en nombres de carpeta en Windows, macOS o Linux.
@@ -126,7 +183,11 @@ pub fn sanitize_folder(name: &str) -> String {
         })
         .collect();
     let trimmed = cleaned.trim().trim_end_matches('.').trim();
-    if trimmed.is_empty() { "Playlist".into() } else { trimmed.chars().take(120).collect() }
+    if trimmed.is_empty() {
+        "Playlist".into()
+    } else {
+        trimmed.chars().take(120).collect()
+    }
 }
 
 /// Dónde y con qué nombre guardar. Las canciones de una playlist van numeradas en su carpeta.
@@ -139,11 +200,22 @@ pub struct Target {
     /// Si la playlist es un álbum, las canciones se nombran solo "NN - Título".
     #[serde(default)]
     pub album: bool,
+    /// Ordenar en carpetas "Artista/Álbum/NN - Título" en vez de usar la carpeta de la playlist.
+    #[serde(default)]
+    pub organize: bool,
 }
+
+/// Artista principal para la carpeta: el del álbum o el primero de la lista, no "A, B, C".
+const MAIN_ARTIST: &str = "%(album_artist,artists.0,artist,creator,uploader|Desconocido)s";
+/// Las canciones sin álbum van juntas en una carpeta, para no dejar archivos sueltos junto a los álbumes.
+const NO_ALBUM: &str = "Canciones sueltas";
 
 impl Target {
     fn dir(&self) -> PathBuf {
         let mut dir = PathBuf::from(&self.output_dir);
+        if self.organize {
+            return dir;
+        }
         if let Some(sub) = self.subfolder.as_deref().filter(|s| !s.trim().is_empty()) {
             dir.push(sanitize_folder(sub));
         }
@@ -152,6 +224,11 @@ impl Target {
 
     fn template(&self) -> String {
         const ARTIST: &str = "%(artist,creator,uploader|Desconocido)s";
+        if self.organize {
+            return format!(
+                "{MAIN_ARTIST}/%(album|{NO_ALBUM})s/%(track_number&{{:0>2}} - |)s%(title)s.%(ext)s"
+            );
+        }
         match self.index {
             Some(i) if self.album => format!("{i:02} - %(title)s.%(ext)s"),
             Some(i) => format!("{i:02} - {ARTIST} - %(title)s.%(ext)s"),
@@ -183,7 +260,9 @@ fn metadata_cleanup_args() -> Vec<String> {
         // "Artista - Canción" en el título: solo si la web no da el artista por separado
         // (en YouTube Music sí lo da, y un título como "Canción - Remastered" no debe partirse).
         "--parse-metadata".into(),
-        format!("%(artist&{HAS_ARTIST}|)s%(title)s:^(?!{HAS_ARTIST})(?P<artist>.+?) - (?P<title>.+)$"),
+        format!(
+            "%(artist&{HAS_ARTIST}|)s%(title)s:^(?!{HAS_ARTIST})(?P<artist>.+?) - (?P<title>.+)$"
+        ),
     ]
 }
 
@@ -192,6 +271,7 @@ fn build_args(
     format: AudioFormat,
     target: &Target,
     cookies_browser: Option<&str>,
+    tags: Option<&Tags>,
 ) -> Result<Vec<String>, String> {
     let ffmpeg_dir = sidecar_dir()?;
 
@@ -205,12 +285,8 @@ fn build_args(
         // Binarios que viajan con la app.
         "--ffmpeg-location".into(),
         ffmpeg_dir.to_string_lossy().into_owned(),
-        // Mejor audio disponible y extracción al formato pedido.
         "-f".into(),
-        "bestaudio/best".into(),
-        "-x".into(),
-        "--audio-format".into(),
-        format.as_arg().into(),
+        format.selector().into(),
         "--embed-metadata".into(),
         // Destino.
         "-P".into(),
@@ -242,14 +318,69 @@ fn build_args(
     }
 
     // Número de pista dentro del archivo, para que los reproductores ordenen bien los álbumes.
-    if let Some(i) = target.index {
-        args.extend(["--parse-metadata".into(), format!("%(mdl_track|{i})s:%(track_number)s")]);
+    // Al organizar una playlist que no es un álbum, la posición no es el número de pista.
+    if let Some(i) = target.index.filter(|_| target.album || !target.organize) {
+        args.extend([
+            "--parse-metadata".into(),
+            format!("%(mdl_track|{i})s:%(track_number)s"),
+        ]);
+    }
+
+    // Metadatos de MusicBrainz: van después de la limpieza para tener la última palabra.
+    // En una playlist de álbum mandan el álbum y la numeración de la playlist.
+    if let Some(tags) = tags {
+        let tags = if target.album && target.index.is_some() {
+            Tags {
+                album: None,
+                track: None,
+                ..tags.clone()
+            }
+        } else {
+            tags.clone()
+        };
+        args.extend(musicbrainz::args(&tags));
+    }
+
+    // Al organizar por álbum, una playlist de álbum sin el campo "album" (fuera de YouTube Music)
+    // toma el nombre de la playlist. El texto es una plantilla: se neutralizan "%" y ":".
+    if target.organize && target.album {
+        if let Some(name) = target.subfolder.as_deref().map(sanitize_folder) {
+            let literal = name.replace('%', "％").replace(':', "꞉");
+            args.extend([
+                "--parse-metadata".into(),
+                format!("%(album|{literal})s:%(album)s"),
+            ]);
+        }
+    }
+
+    if format.is_video() {
+        // Vídeo: se une el mejor vídeo y audio en el contenedor pedido, con subtítulos en español
+        // e inglés (los automáticos no, que suelen ser malos), capítulos y miniatura (sin recortar).
+        args.extend(
+            [
+                "--merge-output-format",
+                format.as_arg(),
+                "--remux-video",
+                format.as_arg(),
+                "--embed-subs",
+                "--sub-langs",
+                "es.*,en.*,-live_chat",
+                "--embed-chapters",
+                "--embed-thumbnail",
+                "--convert-thumbnails",
+                "jpg",
+            ]
+            .map(String::from),
+        );
+    } else {
+        // Audio: mejor audio disponible y extracción al formato pedido.
+        args.extend(["-x".into(), "--audio-format".into(), format.as_arg().into()]);
     }
 
     // Portada: la miniatura se recorta en cuadrado (las de YouTube son 16:9) y se incrusta.
     // Se convierte a PNG porque yt-dlp no reprocesa una miniatura que ya está en el formato
     // de destino, y así el recorte se aplica siempre. WAV no admite portada.
-    if format != AudioFormat::Wav {
+    if !format.is_video() && format != AudioFormat::Wav {
         args.extend([
             "--embed-thumbnail".into(),
             "--convert-thumbnails".into(),
@@ -261,7 +392,10 @@ fn build_args(
 
     if format == AudioFormat::Alac {
         // yt-dlp no pasa el códec a ffmpeg y acabaría guardando AAC en el .m4a.
-        args.extend(["--postprocessor-args".into(), "ExtractAudio:-c:a alac".into()]);
+        args.extend([
+            "--postprocessor-args".into(),
+            "ExtractAudio:-c:a alac".into(),
+        ]);
     }
 
     if format == AudioFormat::Mp3 {
@@ -301,13 +435,19 @@ pub fn parse_line(line: &str) -> Option<DownloadEvent> {
         });
     }
     if let Some(step) = line.strip_prefix(POSTPROCESS) {
-        return Some(DownloadEvent::Processing { step: step.to_string() });
+        return Some(DownloadEvent::Processing {
+            step: step.to_string(),
+        });
     }
     if let Some(title) = line.strip_prefix(TITLE) {
-        return Some(DownloadEvent::Title { title: title.to_string() });
+        return Some(DownloadEvent::Title {
+            title: title.to_string(),
+        });
     }
     if let Some(path) = line.strip_prefix(DONE) {
-        return Some(DownloadEvent::Finished { path: path.to_string() });
+        return Some(DownloadEvent::Finished {
+            path: path.to_string(),
+        });
     }
     None
 }
@@ -324,7 +464,8 @@ pub fn default_output_dir(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn start_download(
+#[allow(clippy::too_many_arguments)]
+pub async fn start_download(
     app: AppHandle,
     downloads: State<'_, Downloads>,
     id: u32,
@@ -332,6 +473,7 @@ pub fn start_download(
     format: AudioFormat,
     target: Target,
     cookies_browser: Option<String>,
+    lookup: Option<musicbrainz::Query>,
     on_event: Channel<DownloadEvent>,
 ) -> Result<(), String> {
     let url = url.trim().to_string();
@@ -339,13 +481,39 @@ pub fn start_download(
         return Err("La URL está vacía".into());
     }
 
-    let args = build_args(&url, format, &target, cookies_browser.as_deref())?;
+    let tags = match lookup {
+        Some(query) => {
+            downloads.pending.lock().unwrap().insert(id);
+            let _ = on_event.send(DownloadEvent::Processing {
+                step: "Buscando en MusicBrainz".into(),
+            });
+            let tags = tauri::async_runtime::spawn_blocking(move || musicbrainz::lookup(&query))
+                .await
+                .ok()
+                .flatten();
+            if !downloads.pending.lock().unwrap().remove(&id) {
+                // Se canceló mientras se buscaba.
+                let _ = on_event.send(DownloadEvent::Cancelled);
+                return Ok(());
+            }
+            tags
+        }
+        None => None,
+    };
+
+    let args = build_args(
+        &url,
+        format,
+        &target,
+        cookies_browser.as_deref(),
+        tags.as_ref(),
+    )?;
     let (mut rx, child) = ytdlp(&app)?
         .args(args)
         .spawn()
         .map_err(|e| format!("No se pudo arrancar yt-dlp: {e}"))?;
 
-    downloads.0.lock().unwrap().insert(id, child);
+    downloads.children.lock().unwrap().insert(id, child);
 
     tauri::async_runtime::spawn(async move {
         let mut last_error: Option<String> = None;
@@ -376,7 +544,7 @@ pub fn start_download(
                 CommandEvent::Terminated(status) => {
                     let was_tracked = app
                         .state::<Downloads>()
-                        .0
+                        .children
                         .lock()
                         .unwrap()
                         .remove(&id)
@@ -406,7 +574,10 @@ pub fn start_download(
 
 #[tauri::command]
 pub fn cancel_download(downloads: State<'_, Downloads>, id: u32) -> Result<(), String> {
-    if let Some(child) = downloads.0.lock().unwrap().remove(&id) {
+    if downloads.pending.lock().unwrap().remove(&id) {
+        return Ok(()); // start_download lo verá y no arrancará yt-dlp.
+    }
+    if let Some(child) = downloads.children.lock().unwrap().remove(&id) {
         child.kill().map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -418,45 +589,168 @@ mod tests {
 
     #[test]
     fn embeds_square_cover_except_for_wav() {
-        let t = Target { output_dir: "/m".into(), subfolder: None, index: Some(4), album: false };
-        let flac = build_args("u", AudioFormat::Flac, &t, None).unwrap();
+        let t = Target {
+            output_dir: "/m".into(),
+            subfolder: None,
+            index: Some(4),
+            ..Default::default()
+        };
+        let flac = build_args("u", AudioFormat::Flac, &t, None, None).unwrap();
         assert!(flac.contains(&"--embed-thumbnail".to_string()));
-        assert!(flac.contains(&r#"ThumbnailsConvertor+FFmpeg_o:-vf "crop=min(iw\,ih):min(iw\,ih)""#.to_string()));
+        assert!(flac.contains(
+            &r#"ThumbnailsConvertor+FFmpeg_o:-vf "crop=min(iw\,ih):min(iw\,ih)""#.to_string()
+        ));
         assert!(flac.contains(&"%(mdl_track|4)s:%(track_number)s".to_string()));
-        let wav = build_args("u", AudioFormat::Wav, &t, Some("firefox")).unwrap();
+        let wav = build_args("u", AudioFormat::Wav, &t, Some("firefox"), None).unwrap();
         assert!(!wav.contains(&"--embed-thumbnail".to_string()));
-        assert!(wav.windows(2).any(|w| w == ["--cookies-from-browser", "firefox"]));
-        assert!(build_args("u", AudioFormat::Wav, &t, Some("netscape")).is_err());
-        let alac = build_args("u", AudioFormat::Alac, &t, None).unwrap();
-        assert!(alac.windows(2).any(|w| w == ["--postprocessor-args", "ExtractAudio:-c:a alac"]));
+        assert!(
+            wav.windows(2)
+                .any(|w| w == ["--cookies-from-browser", "firefox"])
+        );
+        assert!(build_args("u", AudioFormat::Wav, &t, Some("netscape"), None).is_err());
+        let alac = build_args("u", AudioFormat::Alac, &t, None, None).unwrap();
+        assert!(
+            alac.windows(2)
+                .any(|w| w == ["--postprocessor-args", "ExtractAudio:-c:a alac"])
+        );
         // La URL siempre va al final, tras "--".
         assert_eq!(&wav[wav.len() - 2..], ["--", "u"]);
     }
 
     #[test]
+    fn video_merges_with_subtitles_and_keeps_16_9_thumbnail() {
+        let t = Target {
+            output_dir: "/m".into(),
+            ..Default::default()
+        };
+        let mp4 = build_args("u", AudioFormat::Mp4, &t, None, None).unwrap();
+        assert!(
+            mp4.windows(2)
+                .any(|w| w == ["--merge-output-format", "mp4"])
+        );
+        assert!(mp4.contains(&"--embed-subs".to_string()));
+        assert!(!mp4.contains(&"-x".to_string()));
+        assert!(!mp4.iter().any(|a| a.contains("crop=")));
+        let mkv = build_args("u", AudioFormat::Video4k, &t, None, None).unwrap();
+        assert!(mkv.windows(2).any(|w| w == ["-f", "bv*+ba/b"]));
+        assert!(
+            mkv.windows(2)
+                .any(|w| w == ["--merge-output-format", "mkv"])
+        );
+        let mp3 = build_args("u", AudioFormat::Mp3, &t, None, None).unwrap();
+        assert!(mp3.windows(3).any(|w| w == ["-x", "--audio-format", "mp3"]));
+    }
+
+    #[test]
     fn sanitizes_folder_names() {
-        assert_eq!(sanitize_folder("AC/DC: Grandes éxitos?"), "AC_DC_ Grandes éxitos_");
+        assert_eq!(
+            sanitize_folder("AC/DC: Grandes éxitos?"),
+            "AC_DC_ Grandes éxitos_"
+        );
         assert_eq!(sanitize_folder("  ...  "), "Playlist");
         assert_eq!(sanitize_folder("Lista."), "Lista");
     }
 
     #[test]
     fn playlist_items_are_numbered_in_their_folder() {
-        let t = Target { output_dir: "/m".into(), subfolder: Some("Mix".into()), index: Some(3), album: false };
+        let t = Target {
+            output_dir: "/m".into(),
+            subfolder: Some("Mix".into()),
+            index: Some(3),
+            ..Default::default()
+        };
         assert_eq!(t.dir(), PathBuf::from("/m/Mix"));
-        assert_eq!(t.template(), "03 - %(artist,creator,uploader|Desconocido)s - %(title)s.%(ext)s");
+        assert_eq!(
+            t.template(),
+            "03 - %(artist,creator,uploader|Desconocido)s - %(title)s.%(ext)s"
+        );
         let album = Target { album: true, ..t };
         assert_eq!(album.template(), "03 - %(title)s.%(ext)s");
-        let single = Target { output_dir: "/m".into(), ..Default::default() };
+        let single = Target {
+            output_dir: "/m".into(),
+            ..Default::default()
+        };
         assert_eq!(single.dir(), PathBuf::from("/m"));
-        assert_eq!(single.template(), "%(artist,creator,uploader|Desconocido)s - %(title)s.%(ext)s");
+        assert_eq!(
+            single.template(),
+            "%(artist,creator,uploader|Desconocido)s - %(title)s.%(ext)s"
+        );
+    }
+
+    #[test]
+    fn organizes_by_artist_and_album() {
+        let t = Target {
+            output_dir: "/m".into(),
+            subfolder: Some("Mix".into()),
+            index: Some(3),
+            organize: true,
+            ..Default::default()
+        };
+        assert_eq!(t.dir(), PathBuf::from("/m"));
+        assert_eq!(
+            t.template(),
+            "%(album_artist,artists.0,artist,creator,uploader|Desconocido)s/%(album|Canciones sueltas)s/\
+             %(track_number&{:0>2} - |)s%(title)s.%(ext)s"
+        );
+        // En una playlist cualquiera la posición no es el número de pista ni el nombre, el álbum.
+        let mix = build_args("u", AudioFormat::Mp3, &t, None, None).unwrap();
+        assert!(
+            !mix.iter()
+                .any(|a| a.contains("track_number)s") || a.starts_with("%(album|"))
+        );
+        // En un álbum sí, y su nombre rellena el campo "album" si falta.
+        let album = Target {
+            subfolder: Some("Un 100%: Vivo".into()),
+            album: true,
+            ..t
+        };
+        let args = build_args("u", AudioFormat::Mp3, &album, None, None).unwrap();
+        assert!(args.contains(&"%(mdl_track|3)s:%(track_number)s".to_string()));
+        assert!(args.contains(&"%(album|Un 100％_ Vivo)s:%(album)s".to_string()));
+    }
+
+    #[test]
+    fn musicbrainz_tags_go_last_but_respect_album_playlists() {
+        let tags = Tags {
+            title: "Tusa".into(),
+            artist: "KAROL G".into(),
+            album: Some("KG0516".into()),
+            track: Some(7),
+            ..Default::default()
+        };
+        let single = Target {
+            output_dir: "/m".into(),
+            ..Default::default()
+        };
+        let args = build_args("u", AudioFormat::Mp3, &single, None, Some(&tags)).unwrap();
+        let pos = |needle: &str| args.iter().position(|a| a == needle).unwrap();
+        assert!(pos("§KG0516:^§(?P<album>.+)$") > pos(TITLE_NOISE));
+        assert!(args.contains(&"§7:^§(?P<track_number>.+)$".to_string()));
+        let album = Target {
+            subfolder: Some("Otro".into()),
+            index: Some(2),
+            album: true,
+            ..single
+        };
+        let args = build_args("u", AudioFormat::Mp3, &album, None, Some(&tags)).unwrap();
+        assert!(
+            !args
+                .iter()
+                .any(|a| a == "§KG0516:^§(?P<album>.+)$" || a == "§7:^§(?P<track_number>.+)$")
+        );
+        assert!(args.contains(&"§Tusa:^§(?P<title>.+)$".to_string()));
     }
 
     #[test]
     fn parses_progress_with_total() {
         let ev = parse_line("MDL_PROGRESS|500|1000|NA|250.5|2").unwrap();
         match ev {
-            DownloadEvent::Progress { percent, speed, eta, .. } => {
+            DownloadEvent::Progress {
+                percent,
+                speed,
+                eta,
+                ..
+            } => {
                 assert_eq!(percent, Some(50.0));
                 assert_eq!(speed, Some(250.5));
                 assert_eq!(eta, Some(2.0));
@@ -468,7 +762,12 @@ mod tests {
     #[test]
     fn falls_back_to_estimate_and_handles_na() {
         match parse_line("MDL_PROGRESS|250|NA|1000.0|NA|NA").unwrap() {
-            DownloadEvent::Progress { percent, speed, eta, .. } => {
+            DownloadEvent::Progress {
+                percent,
+                speed,
+                eta,
+                ..
+            } => {
                 assert_eq!(percent, Some(25.0));
                 assert_eq!(speed, None);
                 assert_eq!(eta, None);

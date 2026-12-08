@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { formatShort } from "../downloads";
 import { HistoryEntry, formatDate } from "../history";
 import { Thumb } from "./Thumb";
 
@@ -42,7 +43,7 @@ export function HistoryList({ history, onReveal, onRedownload, onClear }: Props)
             <div className="item-title">
               <strong>{h.title}</strong>
               <span className="meta">
-                {formatDate(h.date)} · {h.format.toUpperCase()}
+                {formatDate(h.date)} · {formatShort(h.format)}
               </span>
             </div>
             <button className="secondary" onClick={() => onReveal(h.path)}>
