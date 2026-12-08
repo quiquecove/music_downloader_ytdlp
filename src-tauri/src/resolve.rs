@@ -268,14 +268,27 @@ async fn info_json(
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let message = stderr
-            .lines()
-            .rev()
-            .find_map(|l| l.strip_prefix("ERROR: "))
-            .unwrap_or("yt-dlp no pudo leer la URL");
-        return Err(message.to_string());
+        return Err(error_message(&stderr, output.status.code()));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// El "ERROR:" de yt-dlp o, si no lo hay (p. ej. se cerró de golpe), sus últimas líneas.
+pub fn error_message(stderr: &str, code: Option<i32>) -> String {
+    if let Some(e) = stderr.lines().rev().find_map(|l| l.strip_prefix("ERROR: ")) {
+        return e.to_string();
+    }
+    let tail: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let tail = tail[tail.len().saturating_sub(3)..].join(" · ");
+    match (tail.is_empty(), code) {
+        (true, Some(c)) => format!("yt-dlp terminó con el código {c} sin dar detalles"),
+        (true, None) => "yt-dlp se cerró sin dar detalles".into(),
+        (false, _) => format!("yt-dlp falló: {tail}"),
+    }
 }
 
 #[cfg(test)]
@@ -322,6 +335,22 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(codec_name("flac"), ("FLAC".into(), true));
+    }
+
+    #[test]
+    fn error_message_falls_back_to_stderr_tail() {
+        assert_eq!(
+            error_message("WARNING: x\nERROR: [youtube] abc: Sign in\n", Some(1)),
+            "[youtube] abc: Sign in"
+        );
+        assert_eq!(
+            error_message("a\n\nTraceback\nKeyError: 'x'\n", Some(1)),
+            "yt-dlp falló: a · Traceback · KeyError: 'x'"
+        );
+        assert_eq!(
+            error_message("", Some(-9)),
+            "yt-dlp terminó con el código -9 sin dar detalles"
+        );
     }
 
     #[test]
