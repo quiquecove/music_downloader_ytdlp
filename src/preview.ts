@@ -46,6 +46,7 @@ export interface Preview {
   outputDir: string;
   cookies: string;
   organize: boolean;
+  musicbrainz: boolean;
 }
 
 /** Convierte la respuesta de yt-dlp en un grupo. Lo ya descargado empieza desmarcado. */
@@ -155,6 +156,25 @@ export function toggleOfficial(item: PreviewItem): PreviewItem {
     return { ...item, ...o.original, topic: false, official: { state: "found", entry } };
   }
   return item;
+}
+
+/** Artista y título limpios para buscar en MusicBrainz, o null si no se pueden deducir. */
+export function lookupQuery(item: PreviewItem): { artist: string; title: string; duration: number | null } | null {
+  let title = (item.title ?? "").replace(TITLE_NOISE, "").trim();
+  let artist = (item.artist ?? "").replace(/\s*(?:- Topic|VEVO)$/i, "").trim();
+  const split = title.match(/^(.+?) - (.+)$/);
+  // En un vídeo, "Artista - Canción" en el título manda sobre el nombre del canal. En YouTube Music
+  // ("- Topic") el artista ya viene aparte y un título como "Canción - Remastered" no se parte.
+  if (split && (!artist || !item.topic)) {
+    artist = split[1].trim();
+    title = split[2].trim();
+  }
+  // "Let It Be - Remastered 2009" se busca como "Let It Be".
+  title = title.replace(/\s+-\s+(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?(?:\s+version)?$/i, "");
+  // "Tusa (feat. Nicki Minaj)" se busca como "Tusa".
+  title = title.replace(/\s*[([](?:feat|ft|with|con)\.?\s[^)\]]*[)\]]/i, "").trim();
+  artist = artist.split(/\s*(?:,|&| x | feat\.? | ft\.? )\s*/i)[0].trim();
+  return artist && title ? { artist, title, duration: item.duration } : null;
 }
 
 /** Hay audio de origen con pérdida y se ha elegido un formato sin pérdida: no gana calidad. */

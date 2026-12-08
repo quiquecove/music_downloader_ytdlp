@@ -1,6 +1,6 @@
 //! Lanza yt-dlp como sidecar y traduce su salida a eventos que entiende el frontend.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -10,6 +10,8 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_shell::process::{Command, CommandChild, CommandEvent};
 
+use crate::musicbrainz::{self, Tags};
+
 /// Prefijos que inyectamos en las plantillas de yt-dlp para reconocer nuestras líneas.
 const PROGRESS: &str = "MDL_PROGRESS|";
 const POSTPROCESS: &str = "MDL_POST|";
@@ -18,7 +20,11 @@ const DONE: &str = "MDL_DONE|";
 
 /// Descargas en curso, por id asignado en el frontend. Sirve para poder cancelarlas.
 #[derive(Default)]
-pub struct Downloads(Mutex<HashMap<u32, CommandChild>>);
+pub struct Downloads {
+    children: Mutex<HashMap<u32, CommandChild>>,
+    /// Descargas que aún buscan metadatos (todavía sin proceso de yt-dlp).
+    pending: Mutex<HashSet<u32>>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -242,6 +248,7 @@ fn build_args(
     format: AudioFormat,
     target: &Target,
     cookies_browser: Option<&str>,
+    tags: Option<&Tags>,
 ) -> Result<Vec<String>, String> {
     let ffmpeg_dir = sidecar_dir()?;
 
@@ -298,6 +305,21 @@ fn build_args(
             "--parse-metadata".into(),
             format!("%(mdl_track|{i})s:%(track_number)s"),
         ]);
+    }
+
+    // Metadatos de MusicBrainz: van después de la limpieza para tener la última palabra.
+    // En una playlist de álbum mandan el álbum y la numeración de la playlist.
+    if let Some(tags) = tags {
+        let tags = if target.album && target.index.is_some() {
+            Tags {
+                album: None,
+                track: None,
+                ..tags.clone()
+            }
+        } else {
+            tags.clone()
+        };
+        args.extend(musicbrainz::args(&tags));
     }
 
     // Al organizar por álbum, una playlist de álbum sin el campo "album" (fuera de YouTube Music)
@@ -399,7 +421,8 @@ pub fn default_output_dir(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn start_download(
+#[allow(clippy::too_many_arguments)]
+pub async fn start_download(
     app: AppHandle,
     downloads: State<'_, Downloads>,
     id: u32,
@@ -407,6 +430,7 @@ pub fn start_download(
     format: AudioFormat,
     target: Target,
     cookies_browser: Option<String>,
+    lookup: Option<musicbrainz::Query>,
     on_event: Channel<DownloadEvent>,
 ) -> Result<(), String> {
     let url = url.trim().to_string();
@@ -414,13 +438,39 @@ pub fn start_download(
         return Err("La URL está vacía".into());
     }
 
-    let args = build_args(&url, format, &target, cookies_browser.as_deref())?;
+    let tags = match lookup {
+        Some(query) => {
+            downloads.pending.lock().unwrap().insert(id);
+            let _ = on_event.send(DownloadEvent::Processing {
+                step: "Buscando en MusicBrainz".into(),
+            });
+            let tags = tauri::async_runtime::spawn_blocking(move || musicbrainz::lookup(&query))
+                .await
+                .ok()
+                .flatten();
+            if !downloads.pending.lock().unwrap().remove(&id) {
+                // Se canceló mientras se buscaba.
+                let _ = on_event.send(DownloadEvent::Cancelled);
+                return Ok(());
+            }
+            tags
+        }
+        None => None,
+    };
+
+    let args = build_args(
+        &url,
+        format,
+        &target,
+        cookies_browser.as_deref(),
+        tags.as_ref(),
+    )?;
     let (mut rx, child) = ytdlp(&app)?
         .args(args)
         .spawn()
         .map_err(|e| format!("No se pudo arrancar yt-dlp: {e}"))?;
 
-    downloads.0.lock().unwrap().insert(id, child);
+    downloads.children.lock().unwrap().insert(id, child);
 
     tauri::async_runtime::spawn(async move {
         let mut last_error: Option<String> = None;
@@ -451,7 +501,7 @@ pub fn start_download(
                 CommandEvent::Terminated(status) => {
                     let was_tracked = app
                         .state::<Downloads>()
-                        .0
+                        .children
                         .lock()
                         .unwrap()
                         .remove(&id)
@@ -481,7 +531,10 @@ pub fn start_download(
 
 #[tauri::command]
 pub fn cancel_download(downloads: State<'_, Downloads>, id: u32) -> Result<(), String> {
-    if let Some(child) = downloads.0.lock().unwrap().remove(&id) {
+    if downloads.pending.lock().unwrap().remove(&id) {
+        return Ok(()); // start_download lo verá y no arrancará yt-dlp.
+    }
+    if let Some(child) = downloads.children.lock().unwrap().remove(&id) {
         child.kill().map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -499,20 +552,20 @@ mod tests {
             index: Some(4),
             ..Default::default()
         };
-        let flac = build_args("u", AudioFormat::Flac, &t, None).unwrap();
+        let flac = build_args("u", AudioFormat::Flac, &t, None, None).unwrap();
         assert!(flac.contains(&"--embed-thumbnail".to_string()));
         assert!(flac.contains(
             &r#"ThumbnailsConvertor+FFmpeg_o:-vf "crop=min(iw\,ih):min(iw\,ih)""#.to_string()
         ));
         assert!(flac.contains(&"%(mdl_track|4)s:%(track_number)s".to_string()));
-        let wav = build_args("u", AudioFormat::Wav, &t, Some("firefox")).unwrap();
+        let wav = build_args("u", AudioFormat::Wav, &t, Some("firefox"), None).unwrap();
         assert!(!wav.contains(&"--embed-thumbnail".to_string()));
         assert!(
             wav.windows(2)
                 .any(|w| w == ["--cookies-from-browser", "firefox"])
         );
-        assert!(build_args("u", AudioFormat::Wav, &t, Some("netscape")).is_err());
-        let alac = build_args("u", AudioFormat::Alac, &t, None).unwrap();
+        assert!(build_args("u", AudioFormat::Wav, &t, Some("netscape"), None).is_err());
+        let alac = build_args("u", AudioFormat::Alac, &t, None, None).unwrap();
         assert!(
             alac.windows(2)
                 .any(|w| w == ["--postprocessor-args", "ExtractAudio:-c:a alac"])
@@ -573,7 +626,7 @@ mod tests {
              %(track_number&{:0>2} - |)s%(title)s.%(ext)s"
         );
         // En una playlist cualquiera la posición no es el número de pista ni el nombre, el álbum.
-        let mix = build_args("u", AudioFormat::Mp3, &t, None).unwrap();
+        let mix = build_args("u", AudioFormat::Mp3, &t, None, None).unwrap();
         assert!(
             !mix.iter()
                 .any(|a| a.contains("track_number)s") || a.starts_with("%(album|"))
@@ -584,9 +637,41 @@ mod tests {
             album: true,
             ..t
         };
-        let args = build_args("u", AudioFormat::Mp3, &album, None).unwrap();
+        let args = build_args("u", AudioFormat::Mp3, &album, None, None).unwrap();
         assert!(args.contains(&"%(mdl_track|3)s:%(track_number)s".to_string()));
         assert!(args.contains(&"%(album|Un 100％_ Vivo)s:%(album)s".to_string()));
+    }
+
+    #[test]
+    fn musicbrainz_tags_go_last_but_respect_album_playlists() {
+        let tags = Tags {
+            title: "Tusa".into(),
+            artist: "KAROL G".into(),
+            album: Some("KG0516".into()),
+            track: Some(7),
+            ..Default::default()
+        };
+        let single = Target {
+            output_dir: "/m".into(),
+            ..Default::default()
+        };
+        let args = build_args("u", AudioFormat::Mp3, &single, None, Some(&tags)).unwrap();
+        let pos = |needle: &str| args.iter().position(|a| a == needle).unwrap();
+        assert!(pos("§KG0516:^§(?P<album>.+)$") > pos(TITLE_NOISE));
+        assert!(args.contains(&"§7:^§(?P<track_number>.+)$".to_string()));
+        let album = Target {
+            subfolder: Some("Otro".into()),
+            index: Some(2),
+            album: true,
+            ..single
+        };
+        let args = build_args("u", AudioFormat::Mp3, &album, None, Some(&tags)).unwrap();
+        assert!(
+            !args
+                .iter()
+                .any(|a| a == "§KG0516:^§(?P<album>.+)$" || a == "§7:^§(?P<track_number>.+)$")
+        );
+        assert!(args.contains(&"§Tusa:^§(?P<title>.+)$".to_string()));
     }
 
     #[test]

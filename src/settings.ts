@@ -12,6 +12,8 @@ export interface Settings {
   organize: boolean;
   /** Buscar la versión oficial de YouTube Music de los vídeos. */
   preferOfficial: boolean;
+  /** Completar álbum, fecha y número de pista con MusicBrainz. */
+  musicbrainz: boolean;
 }
 
 const KEY = "settings";
@@ -27,7 +29,7 @@ export function loadSettings(): Partial<Settings> {
     if (Number.isInteger(raw.concurrency) && raw.concurrency >= 1 && raw.concurrency <= 5) {
       s.concurrency = raw.concurrency;
     }
-    for (const key of ["watchClipboard", "organize", "preferOfficial"] as const) {
+    for (const key of ["watchClipboard", "organize", "preferOfficial", "musicbrainz"] as const) {
       if (typeof raw[key] === "boolean") s[key] = raw[key];
     }
     return s;

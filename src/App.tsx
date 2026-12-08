@@ -31,6 +31,7 @@ import {
   PreviewGroup,
   Official,
   needsConfirmation,
+  lookupQuery,
   officialQuery,
   pickOfficial,
   queueKey,
@@ -75,6 +76,7 @@ function App() {
   const [watchClipboard, setWatchClipboard] = useState(saved.watchClipboard ?? true);
   const [organize, setOrganize] = useState(saved.organize ?? false);
   const [preferOfficial, setPreferOfficial] = useState(saved.preferOfficial ?? true);
+  const [musicbrainz, setMusicbrainz] = useState(saved.musicbrainz ?? true);
   const [downloads, setDownloads] = useState<Download[]>(restoredQueue);
   const [ytdlp, setYtdlp] = useState<YtdlpInfo | null>(null);
   const [updating, setUpdating] = useState(false);
@@ -98,8 +100,9 @@ function App() {
   useEffect(() => saveHistory(history), [history]);
   useEffect(() => applyTheme(theme), [theme]);
   useEffect(
-    () => saveSettings({ format, outputDir, cookies, concurrency, watchClipboard, organize, preferOfficial }),
-    [format, outputDir, cookies, concurrency, watchClipboard, organize, preferOfficial],
+    () =>
+      saveSettings({ format, outputDir, cookies, concurrency, watchClipboard, organize, preferOfficial, musicbrainz }),
+    [format, outputDir, cookies, concurrency, watchClipboard, organize, preferOfficial, musicbrainz],
   );
   useEffect(() => saveQueue(downloads), [downloads]);
 
@@ -261,6 +264,7 @@ function App() {
       outputDir,
       cookies,
       organize,
+      musicbrainz,
     };
     const current = previewRef.current;
     if (current) {
@@ -304,6 +308,7 @@ function App() {
             thumbnail: i.thumbnail ?? g.thumbnail,
             source: sourceLabel(i.source),
             organize: p.organize,
+            lookup: p.musicbrainz ? lookupQuery(i) : null,
             format: p.format,
             outputDir: p.outputDir,
             cookies: p.cookies,
@@ -536,6 +541,10 @@ function App() {
               onChange={(e) => setPreferOfficial(e.currentTarget.checked)}
             />
             Buscar la versión oficial de YouTube Music
+          </label>
+          <label className="inline check" title="Álbum, fecha y número de pista de la base de datos libre MusicBrainz">
+            <input type="checkbox" checked={musicbrainz} onChange={(e) => setMusicbrainz(e.currentTarget.checked)} />
+            Completar metadatos con MusicBrainz
           </label>
         </div>
         {cookies && (

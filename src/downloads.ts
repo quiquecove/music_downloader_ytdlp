@@ -82,6 +82,8 @@ export interface Download {
   artist?: string | null;
   /** Ordenar en carpetas Artista/Álbum en vez de la carpeta de la playlist. */
   organize?: boolean;
+  /** Artista y título para completar los metadatos con MusicBrainz (null = no buscar). */
+  lookup?: { artist: string; title: string; duration: number | null } | null;
   /** Audio de origen, p. ej. "Opus 160 kbps". */
   source?: string | null;
   status: DownloadStatus;
@@ -112,6 +114,7 @@ export function startDownload(d: Download, onEvent: (e: DownloadEvent) => void):
       organize: d.organize ?? false,
     },
     cookiesBrowser: d.cookies || null,
+    lookup: d.lookup ?? null,
     onEvent: channel,
   });
 }
@@ -162,7 +165,12 @@ export function resolveUrl(url: string, cookies: string): Promise<Resolved> {
 export function newDownload(
   id: number,
   fields: Pick<Download, "url" | "format" | "outputDir" | "cookies"> &
-    Partial<Pick<Download, "playlist" | "index" | "title" | "album" | "thumbnail" | "artist" | "organize" | "source">>,
+    Partial<
+      Pick<
+        Download,
+        "playlist" | "index" | "title" | "album" | "thumbnail" | "artist" | "organize" | "source" | "lookup"
+      >
+    >,
 ): Download {
   return {
     playlist: null,

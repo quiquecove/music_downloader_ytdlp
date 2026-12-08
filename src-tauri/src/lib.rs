@@ -1,4 +1,5 @@
 mod download;
+mod musicbrainz;
 mod resolve;
 mod updater;
 
