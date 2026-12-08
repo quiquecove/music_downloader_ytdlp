@@ -135,7 +135,7 @@ export function InfoView({ ytdlpVersion }: { ytdlpVersion: string | null }) {
             Con MusicBrainz activado también se guardan el álbum y la fecha, pero solo si la coincidencia es clara.
           </li>
           <li>
-            <strong>Si algo deja de funcionar</strong> con YouTube, pulsa «Buscar actualización» abajo. Las webs cambian
+            <strong>Si algo deja de funcionar</strong> con YouTube, pulsa «Buscar actualizaciones» abajo. Las webs cambian
             a menudo y yt-dlp se actualiza casi cada semana.
           </li>
         </ul>
