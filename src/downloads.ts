@@ -80,6 +80,10 @@ export interface Download {
   /** Miniatura y artista que dio la vista previa (opcionales: las colas antiguas no los tienen). */
   thumbnail?: string | null;
   artist?: string | null;
+  /** Ordenar en carpetas Artista/Álbum en vez de la carpeta de la playlist. */
+  organize?: boolean;
+  /** Audio de origen, p. ej. "Opus 160 kbps". */
+  source?: string | null;
   status: DownloadStatus;
   percent: number | null;
   speed: number | null;
@@ -100,7 +104,13 @@ export function startDownload(d: Download, onEvent: (e: DownloadEvent) => void):
     id: d.id,
     url: d.url,
     format: d.format,
-    target: { outputDir: d.outputDir, subfolder: d.playlist, index: d.index, album: d.album },
+    target: {
+      outputDir: d.outputDir,
+      subfolder: d.playlist,
+      index: d.index,
+      album: d.album,
+      organize: d.organize ?? false,
+    },
     cookiesBrowser: d.cookies || null,
     onEvent: channel,
   });
@@ -113,7 +123,18 @@ export interface PlaylistEntry {
   duration: number | null;
   artist: string | null;
   thumbnail: string | null;
+  /** Canal "Artista - Topic": versión oficial de YouTube Music. */
+  topic: boolean;
 }
+
+export interface SourceAudio {
+  codec: string;
+  kbps: number | null;
+  lossless: boolean;
+}
+
+export const sourceLabel = (s: SourceAudio | null | undefined) =>
+  s ? [s.codec, s.kbps && `${s.kbps} kbps`].filter(Boolean).join(" ") : null;
 
 export type Resolved =
   | {
@@ -123,8 +144,15 @@ export type Resolved =
       duration: number | null;
       artist: string | null;
       thumbnail: string | null;
+      topic: boolean;
+      source: SourceAudio | null;
     }
   | { kind: "playlist"; title: string | null; thumbnail: string | null; entries: PlaylistEntry[] };
+
+/** Busca la canción en YouTube Music (las primeras 5 canciones). */
+export function searchMusic(query: string, cookies: string): Promise<PlaylistEntry[]> {
+  return invoke<PlaylistEntry[]>("search_music", { query, cookiesBrowser: cookies || null });
+}
 
 /** Pregunta a yt-dlp si la URL es una canción o una playlist, sin descargar nada. */
 export function resolveUrl(url: string, cookies: string): Promise<Resolved> {
@@ -134,7 +162,7 @@ export function resolveUrl(url: string, cookies: string): Promise<Resolved> {
 export function newDownload(
   id: number,
   fields: Pick<Download, "url" | "format" | "outputDir" | "cookies"> &
-    Partial<Pick<Download, "playlist" | "index" | "title" | "album" | "thumbnail" | "artist">>,
+    Partial<Pick<Download, "playlist" | "index" | "title" | "album" | "thumbnail" | "artist" | "organize" | "source">>,
 ): Download {
   return {
     playlist: null,

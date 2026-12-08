@@ -40,6 +40,7 @@ export function QueueList({ downloads, onCancel, onRetry, onReveal }: Props) {
                 {d.status === "processing" && d.step && ` · ${d.step}`}
                 {d.artist && ` · ${d.artist}`}
                 {` · ${d.format.toUpperCase()}`}
+                {d.source && ` (origen ${d.source})`}
                 {d.playlist && ` · ${d.playlist}`}
               </span>
             </div>

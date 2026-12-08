@@ -18,13 +18,25 @@ import {
   requeue,
   resolveUrl,
   saveQueue,
+  searchMusic,
+  sourceLabel,
   startDownload,
   updateYtdlp,
   ytdlpVersion,
 } from "./downloads";
 import { HistoryEntry, addEntry, loadHistory, mediaKey, saveHistory } from "./history";
 import { clipboardLinks, linksFromInput } from "./links";
-import { Preview, PreviewGroup, needsConfirmation, queueKey, toGroup } from "./preview";
+import {
+  Preview,
+  PreviewGroup,
+  Official,
+  needsConfirmation,
+  officialQuery,
+  pickOfficial,
+  queueKey,
+  toGroup,
+  updateItem,
+} from "./preview";
 import { loadSettings, saveSettings } from "./settings";
 import { Theme, applyTheme, loadTheme } from "./theme";
 import { HistoryList } from "./components/HistoryList";
@@ -61,6 +73,8 @@ function App() {
   const [outputDir, setOutputDir] = useState(saved.outputDir ?? "");
   const [cookies, setCookies] = useState(saved.cookies ?? "");
   const [watchClipboard, setWatchClipboard] = useState(saved.watchClipboard ?? true);
+  const [organize, setOrganize] = useState(saved.organize ?? false);
+  const [preferOfficial, setPreferOfficial] = useState(saved.preferOfficial ?? true);
   const [downloads, setDownloads] = useState<Download[]>(restoredQueue);
   const [ytdlp, setYtdlp] = useState<YtdlpInfo | null>(null);
   const [updating, setUpdating] = useState(false);
@@ -84,8 +98,8 @@ function App() {
   useEffect(() => saveHistory(history), [history]);
   useEffect(() => applyTheme(theme), [theme]);
   useEffect(
-    () => saveSettings({ format, outputDir, cookies, concurrency, watchClipboard }),
-    [format, outputDir, cookies, concurrency, watchClipboard],
+    () => saveSettings({ format, outputDir, cookies, concurrency, watchClipboard, organize, preferOfficial }),
+    [format, outputDir, cookies, concurrency, watchClipboard, organize, preferOfficial],
   );
   useEffect(() => saveQueue(downloads), [downloads]);
 
@@ -237,12 +251,16 @@ function App() {
     await Promise.all(Array.from({ length: Math.min(RESOLVE_PARALLEL, links.length) }, worker));
     setResolving(null);
 
+    const found = groups.filter((g): g is PreviewGroup => g !== null);
     const result: Preview = {
-      groups: groups.filter((g): g is PreviewGroup => g !== null),
+      groups: preferOfficial
+        ? found
+        : found.map((g) => ({ ...g, items: g.items.map((i) => ({ ...i, official: undefined })) })),
       errors,
       format,
       outputDir,
       cookies,
+      organize,
     };
     const current = previewRef.current;
     if (current) {
@@ -254,6 +272,24 @@ function App() {
       enqueue(toDownloads(result));
     }
     if (errors.length < links.length) setUrl("");
+    if (current || needsConfirmation(result)) searchOfficials(result.groups, cookies);
+  }
+
+  /** Busca en segundo plano la versión oficial de los vídeos de la vista previa. */
+  function searchOfficials(groups: PreviewGroup[], cookies: string) {
+    for (const g of groups) {
+      g.items.forEach((item, i) => {
+        if (item.official?.state !== "searching") return;
+        const done = (official: Official) =>
+          setPreview((p) => p && updateItem(p, g.key, i, (it) => ({ ...it, official })));
+        searchMusic(officialQuery(item), cookies)
+          .then((results) => {
+            const entry = pickOfficial(item, results);
+            done(entry ? { state: "found", entry } : { state: "none" });
+          })
+          .catch(() => done({ state: "none" }));
+      });
+    }
   }
 
   function toDownloads(p: Preview): Download[] {
@@ -266,6 +302,8 @@ function App() {
             title: i.title,
             artist: i.artist,
             thumbnail: i.thumbnail ?? g.thumbnail,
+            source: sourceLabel(i.source),
+            organize: p.organize,
             format: p.format,
             outputDir: p.outputDir,
             cookies: p.cookies,
@@ -484,6 +522,20 @@ function App() {
                 Cambiar
               </button>
             </div>
+          </label>
+        </div>
+        <div className="options">
+          <label className="inline check">
+            <input type="checkbox" checked={organize} onChange={(e) => setOrganize(e.currentTarget.checked)} />
+            Ordenar en carpetas Artista/Álbum
+          </label>
+          <label className="inline check">
+            <input
+              type="checkbox"
+              checked={preferOfficial}
+              onChange={(e) => setPreferOfficial(e.currentTarget.checked)}
+            />
+            Buscar la versión oficial de YouTube Music
           </label>
         </div>
         {cookies && (

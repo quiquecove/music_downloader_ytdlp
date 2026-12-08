@@ -8,6 +8,10 @@ export interface Settings {
   concurrency: number;
   /** Ofrecer los enlaces que se copian en el portapapeles. */
   watchClipboard: boolean;
+  /** Guardar en carpetas Artista/Álbum/NN - Título. */
+  organize: boolean;
+  /** Buscar la versión oficial de YouTube Music de los vídeos. */
+  preferOfficial: boolean;
 }
 
 const KEY = "settings";
@@ -23,7 +27,9 @@ export function loadSettings(): Partial<Settings> {
     if (Number.isInteger(raw.concurrency) && raw.concurrency >= 1 && raw.concurrency <= 5) {
       s.concurrency = raw.concurrency;
     }
-    if (typeof raw.watchClipboard === "boolean") s.watchClipboard = raw.watchClipboard;
+    for (const key of ["watchClipboard", "organize", "preferOfficial"] as const) {
+      if (typeof raw[key] === "boolean") s[key] = raw[key];
+    }
     return s;
   } catch {
     return {};

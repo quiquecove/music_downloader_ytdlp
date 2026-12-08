@@ -16,6 +16,18 @@ pub struct Entry {
     pub duration: Option<f64>,
     pub artist: Option<String>,
     pub thumbnail: Option<String>,
+    /// Viene de un canal "Artista - Topic": la versión oficial de YouTube Music.
+    pub topic: bool,
+}
+
+/// El mejor audio que ofrece la web, para saber si merece la pena convertir a un formato sin pérdida.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceAudio {
+    /// Nombre legible: "Opus", "AAC", "FLAC"…
+    pub codec: String,
+    pub kbps: Option<u32>,
+    pub lossless: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -28,9 +40,15 @@ pub enum Resolved {
         duration: Option<f64>,
         artist: Option<String>,
         thumbnail: Option<String>,
+        topic: bool,
+        source: Option<SourceAudio>,
     },
     #[serde(rename_all = "camelCase")]
-    Playlist { title: Option<String>, thumbnail: Option<String>, entries: Vec<Entry> },
+    Playlist {
+        title: Option<String>,
+        thumbnail: Option<String>,
+        entries: Vec<Entry>,
+    },
 }
 
 fn str_field(v: &Value, key: &str) -> Option<String> {
@@ -39,8 +57,64 @@ fn str_field(v: &Value, key: &str) -> Option<String> {
 
 /// Artista tal y como lo da la web, o en su defecto el canal (sin el " - Topic" de YouTube Music).
 fn artist(v: &Value) -> Option<String> {
-    let raw = ["artist", "creator", "channel", "uploader"].iter().find_map(|k| str_field(v, k))?;
+    let raw = ["artist", "creator", "channel", "uploader"]
+        .iter()
+        .find_map(|k| str_field(v, k))?;
     Some(raw.trim_end_matches(" - Topic").to_string())
+}
+
+fn is_topic(v: &Value) -> bool {
+    ["channel", "uploader"]
+        .iter()
+        .any(|k| str_field(v, k).is_some_and(|c| c.ends_with(" - Topic")))
+}
+
+fn codec_name(acodec: &str) -> (String, bool) {
+    let base = acodec.split('.').next().unwrap_or(acodec).to_lowercase();
+    let (name, lossless) = match base.as_str() {
+        "opus" => ("Opus", false),
+        "mp4a" | "aac" => ("AAC", false),
+        "mp3" => ("MP3", false),
+        "vorbis" => ("Vorbis", false),
+        "ec-3" | "eac3" => ("Dolby Digital Plus", false),
+        "ac-3" | "ac3" => ("Dolby Digital", false),
+        "flac" => ("FLAC", true),
+        "alac" => ("ALAC", true),
+        "wav" | "pcm" => ("PCM", true),
+        _ if base.starts_with("pcm") => ("PCM", true),
+        _ => return (acodec.to_string(), false),
+    };
+    (name.to_string(), lossless)
+}
+
+/// Mejor pista de audio entre los formatos: la de más bitrate, prefiriendo las que son solo audio.
+fn source_audio(v: &Value) -> Option<SourceAudio> {
+    let formats = v.get("formats")?.as_array()?;
+    let best = formats
+        .iter()
+        .filter(|f| str_field(f, "acodec").is_some_and(|c| c != "none"))
+        .max_by(|a, b| {
+            let key = |f: &Value| {
+                let audio_only = str_field(f, "vcodec").is_none_or(|c| c == "none");
+                (
+                    audio_only,
+                    f.get("abr").and_then(Value::as_f64).unwrap_or(0.0),
+                )
+            };
+            let (ka, kb) = (key(a), key(b));
+            ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
+        })?;
+    let (codec, lossless) = codec_name(&str_field(best, "acodec")?);
+    let kbps = best
+        .get("abr")
+        .and_then(Value::as_f64)
+        .filter(|k| *k > 0.0)
+        .map(|k| k.round() as u32);
+    Some(SourceAudio {
+        codec,
+        kbps,
+        lossless,
+    })
 }
 
 /// Miniatura más grande disponible. En las playlists "planas" de YouTube solo viene la lista.
@@ -49,7 +123,12 @@ fn thumbnail(v: &Value) -> Option<String> {
         v.get("thumbnails")?
             .as_array()?
             .iter()
-            .filter_map(|t| Some((t.get("width").and_then(Value::as_u64).unwrap_or(0), str_field(t, "url")?)))
+            .filter_map(|t| {
+                Some((
+                    t.get("width").and_then(Value::as_u64).unwrap_or(0),
+                    str_field(t, "url")?,
+                ))
+            })
             .max_by_key(|(w, _)| *w)
             .map(|(_, url)| url)
     })
@@ -68,11 +147,25 @@ pub fn parse_info(original_url: &str, json: &str) -> Result<Resolved, String> {
             duration: info.get("duration").and_then(Value::as_f64),
             artist: artist(&info),
             thumbnail: thumbnail(&info),
+            topic: is_topic(&info),
+            source: source_audio(&info),
         });
     }
 
-    let entries = info
-        .get("entries")
+    let entries = parse_entries(&info);
+    if entries.is_empty() {
+        return Err("La playlist está vacía o es privada".into());
+    }
+
+    Ok(Resolved::Playlist {
+        title: str_field(&info, "title"),
+        thumbnail: thumbnail(&info),
+        entries,
+    })
+}
+
+fn parse_entries(info: &Value) -> Vec<Entry> {
+    info.get("entries")
         .and_then(Value::as_array)
         .map(|list| {
             list.iter()
@@ -93,16 +186,11 @@ pub fn parse_info(original_url: &str, json: &str) -> Result<Resolved, String> {
                     duration: e.get("duration").and_then(Value::as_f64),
                     artist: artist(e),
                     thumbnail: thumbnail(e),
+                    topic: is_topic(e),
                 })
                 .collect::<Vec<_>>()
         })
-        .unwrap_or_default();
-
-    if entries.is_empty() {
-        return Err("La playlist está vacía o es privada".into());
-    }
-
-    Ok(Resolved::Playlist { title: str_field(&info, "title"), thumbnail: thumbnail(&info), entries })
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -115,14 +203,64 @@ pub async fn resolve_url(
     if url.is_empty() {
         return Err("La URL está vacía".into());
     }
+    let json = info_json(&app, &url, cookies_browser.as_deref(), &[]).await?;
+    parse_info(&url, &json)
+}
 
-    let mut args = vec!["--flat-playlist".to_string(), "-J".into(), "--no-warnings".into()];
+/// URL de búsqueda de canciones en YouTube Music (yt-dlp la entiende como una playlist).
+pub fn music_search_url(query: &str) -> String {
+    let q: String = query
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            b' ' => "+".into(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    format!("https://music.youtube.com/search?q={q}#songs")
+}
+
+/// Busca en YouTube Music las versiones oficiales ("Artista - Topic") de una canción.
+#[tauri::command]
+pub async fn search_music(
+    app: AppHandle,
+    query: String,
+    cookies_browser: Option<String>,
+) -> Result<Vec<Entry>, String> {
+    let url = music_search_url(query.trim());
+    let json = info_json(
+        &app,
+        &url,
+        cookies_browser.as_deref(),
+        &["--playlist-items", "1:5"],
+    )
+    .await?;
+    let info: Value =
+        serde_json::from_str(&json).map_err(|e| format!("Respuesta de yt-dlp no válida: {e}"))?;
+    Ok(parse_entries(&info))
+}
+
+/// Ejecuta `yt-dlp --flat-playlist -J` y devuelve el JSON.
+async fn info_json(
+    app: &AppHandle,
+    url: &str,
+    cookies_browser: Option<&str>,
+    extra: &[&str],
+) -> Result<String, String> {
+    let mut args = vec![
+        "--flat-playlist".to_string(),
+        "-J".into(),
+        "--no-warnings".into(),
+    ];
+    args.extend(extra.iter().map(|s| s.to_string()));
     args.extend(js_runtime_args()?);
-    args.extend(cookies_args(cookies_browser.as_deref())?);
+    args.extend(cookies_args(cookies_browser)?);
     args.push("--".into());
-    args.push(url.clone());
+    args.push(url.to_string());
 
-    let output = ytdlp(&app)?
+    let output = ytdlp(app)?
         .args(args)
         .output()
         .await
@@ -137,8 +275,7 @@ pub async fn resolve_url(
             .unwrap_or("yt-dlp no pudo leer la URL");
         return Err(message.to_string());
     }
-
-    parse_info(&url, &String::from_utf8_lossy(&output.stdout))
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 #[cfg(test)]
@@ -157,7 +294,41 @@ mod tests {
                 duration: Some(200.0),
                 artist: Some("Lucho RK".into()),
                 thumbnail: Some("https://i.yt/a.jpg".into()),
+                topic: true,
+                source: None,
             }
+        );
+    }
+
+    #[test]
+    fn picks_best_audio_only_source() {
+        let json = r#"{"title":"x","formats":[
+            {"acodec":"mp4a.40.2","vcodec":"none","abr":129.5},
+            {"acodec":"opus","vcodec":"none","abr":160.2},
+            {"acodec":"mp4a.40.2","vcodec":"avc1","abr":192},
+            {"acodec":"none","vcodec":"vp9"}]}"#;
+        match parse_info("u", json).unwrap() {
+            Resolved::Single { source, topic, .. } => {
+                assert!(!topic);
+                assert_eq!(
+                    source,
+                    Some(SourceAudio {
+                        codec: "Opus".into(),
+                        kbps: Some(160),
+                        lossless: false
+                    })
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(codec_name("flac"), ("FLAC".into(), true));
+    }
+
+    #[test]
+    fn builds_music_search_url() {
+        assert_eq!(
+            music_search_url("Bad Bunny - Café con ron"),
+            "https://music.youtube.com/search?q=Bad+Bunny+-+Caf%C3%A9+con+ron#songs"
         );
     }
 

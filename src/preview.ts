@@ -1,4 +1,4 @@
-import { AudioFormat, Resolved, playlistFolder } from "./downloads";
+import { AudioFormat, PlaylistEntry, Resolved, SourceAudio, playlistFolder } from "./downloads";
 import { HistoryEntry, findByUrl, mediaKey } from "./history";
 
 /** Una canción en la vista previa, con su casilla. */
@@ -13,7 +13,18 @@ export interface PreviewItem {
   checked: boolean;
   /** Si ya está en el historial, cuándo y cómo se descargó. */
   downloaded: HistoryEntry | null;
+  topic: boolean;
+  source: SourceAudio | null;
+  /** Búsqueda de la versión oficial de YouTube Music (solo canciones sueltas de YouTube). */
+  official?: Official;
 }
+
+export type Official =
+  | { state: "searching" }
+  | { state: "found"; entry: PlaylistEntry }
+  | { state: "none" }
+  /** Ya se ha cambiado: se guarda el original para poder volver. */
+  | { state: "used"; original: Pick<PreviewItem, "url" | "title" | "artist" | "duration" | "thumbnail" | "source"> };
 
 /** Lo que dio un enlace: una canción suelta o una playlist con sus canciones. */
 export interface PreviewGroup {
@@ -34,6 +45,7 @@ export interface Preview {
   format: AudioFormat;
   outputDir: string;
   cookies: string;
+  organize: boolean;
 }
 
 /** Convierte la respuesta de yt-dlp en un grupo. Lo ya descargado empieza desmarcado. */
@@ -50,7 +62,7 @@ export function toGroup(key: string, info: Resolved, history: HistoryEntry[]): P
       thumbnail: info.thumbnail,
       folder: null,
       album: false,
-      items: [item({ ...info, index: null })],
+      items: [item({ ...info, index: null, official: wantsOfficial(info) ? { state: "searching" } : undefined })],
     };
   }
   const { folder, album } = playlistFolder(info.title);
@@ -61,15 +73,95 @@ export function toGroup(key: string, info: Resolved, history: HistoryEntry[]): P
     thumbnail: info.thumbnail ?? info.entries.find((e) => e.thumbnail)?.thumbnail ?? null,
     folder,
     album,
-    items: info.entries.map((e) => item(e)),
+    items: info.entries.map((e) => item({ ...e, source: null })),
   };
 }
 
-/** Un solo enlace a una canción nueva no necesita confirmación: va directo a la cola. */
+const isYoutube = (url: string) => /^https?:\/\/([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(url);
+
+/** Vídeos de YouTube que no son de un canal "- Topic": puede haber una versión oficial mejor. */
+function wantsOfficial(info: Extract<Resolved, { kind: "single" }>): boolean {
+  return isYoutube(info.url) && !info.topic && !!info.title;
+}
+
+/** Coletillas de vídeo que no ayudan a buscar la canción. Igual que TITLE_NOISE en download.rs. */
+const TITLE_NOISE =
+  /\s*[([](?:official\s+)?(?:music\s+)?(?:video|audio|visuali[sz]er|lyrics?|lyric\s+video|letra|videoclip|video\s+oficial|audio\s+oficial|clip\s+oficial|hd|hq|4k)(?:\s+oficial)?[)\]]/gi;
+
+export function officialQuery(item: PreviewItem): string {
+  const title = (item.title ?? "").replace(TITLE_NOISE, "").trim();
+  // Si el título ya es "Artista - Canción", no se repite el artista.
+  return item.artist && !title.includes(" - ") ? `${item.artist} ${title}` : title;
+}
+
+/**
+ * La mejor candidata de la búsqueda: la primera de un canal "- Topic" que no sea el mismo vídeo.
+ * Si ninguna es "- Topic", la primera de la lista (la sección "Canciones" ya son versiones de audio).
+ */
+export function pickOfficial(item: PreviewItem, results: PlaylistEntry[]): PlaylistEntry | null {
+  const key = mediaKey(item.url);
+  const others = results.filter((r) => mediaKey(r.url) !== key);
+  return others.find((r) => r.topic) ?? others[0] ?? null;
+}
+
+/**
+ * Un solo enlace a una canción nueva no necesita confirmación: va directo a la cola.
+ * Salvo que haya que ofrecer su versión oficial de YouTube Music.
+ */
 export function needsConfirmation(p: Preview): boolean {
   if (p.errors.length > 0 || p.groups.length !== 1) return true;
   const [g] = p.groups;
-  return g.kind === "playlist" || g.items.some((i) => i.downloaded);
+  return g.kind === "playlist" || g.items.some((i) => i.downloaded || i.official);
+}
+
+/** Cambia una canción de la vista previa. */
+export function updateItem(p: Preview, groupKey: string, index: number, fn: (i: PreviewItem) => PreviewItem): Preview {
+  return {
+    ...p,
+    groups: p.groups.map((g) =>
+      g.key !== groupKey ? g : { ...g, items: g.items.map((it, i) => (i === index ? fn(it) : it)) },
+    ),
+  };
+}
+
+/** Usa la versión oficial encontrada (o vuelve a la original). */
+export function toggleOfficial(item: PreviewItem): PreviewItem {
+  const o = item.official;
+  if (o?.state === "found") {
+    const { url, title, artist, duration, thumbnail, source } = item;
+    const e = o.entry;
+    return {
+      ...item,
+      url: e.url,
+      title: e.title ?? item.title,
+      artist: e.artist ?? item.artist,
+      duration: e.duration ?? item.duration,
+      thumbnail: e.thumbnail ?? item.thumbnail,
+      topic: e.topic,
+      source: null,
+      official: { state: "used", original: { url, title, artist, duration, thumbnail, source } },
+    };
+  }
+  if (o?.state === "used") {
+    const entry: PlaylistEntry = {
+      url: item.url,
+      title: item.title,
+      index: 0,
+      duration: item.duration,
+      artist: item.artist,
+      thumbnail: item.thumbnail,
+      topic: item.topic,
+    };
+    return { ...item, ...o.original, topic: false, official: { state: "found", entry } };
+  }
+  return item;
+}
+
+/** Hay audio de origen con pérdida y se ha elegido un formato sin pérdida: no gana calidad. */
+export function losslessFromLossy(p: Preview): SourceAudio | null {
+  if (!["flac", "alac", "wav"].includes(p.format)) return null;
+  for (const g of p.groups) for (const i of g.items) if (i.checked && i.source && !i.source.lossless) return i.source;
+  return null;
 }
 
 export const checkedCount = (p: Preview) => p.groups.reduce((n, g) => n + g.items.filter((i) => i.checked).length, 0);

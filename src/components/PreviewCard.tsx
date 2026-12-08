@@ -1,6 +1,15 @@
-import { formatEta } from "../downloads";
+import { FORMATS, formatEta, sourceLabel } from "../downloads";
 import { formatDate } from "../history";
-import { Preview, PreviewGroup, checkedCount, setChecked } from "../preview";
+import {
+  Preview,
+  PreviewGroup,
+  PreviewItem,
+  checkedCount,
+  losslessFromLossy,
+  setChecked,
+  toggleOfficial,
+  updateItem,
+} from "../preview";
 import { Thumb } from "./Thumb";
 
 interface Props {
@@ -13,11 +22,19 @@ interface Props {
 /** Vista previa antes de descargar: portada, duración y una casilla por canción. */
 export function PreviewCard({ preview, onChange, onConfirm, onDiscard }: Props) {
   const total = checkedCount(preview);
+  const lossy = losslessFromLossy(preview);
+  const formatLabel = FORMATS.find((f) => f.value === preview.format)?.label;
 
   return (
     <div className="card preview">
       {preview.groups.map((g) => (
-        <Group key={g.key} group={g} onToggle={(checked, i) => onChange(setChecked(preview, g.key, checked, i))} />
+        <Group
+          key={g.key}
+          group={g}
+          organize={preview.organize}
+          onToggle={(checked, i) => onChange(setChecked(preview, g.key, checked, i))}
+          onOfficial={(i) => onChange(updateItem(preview, g.key, i, toggleOfficial))}
+        />
       ))}
 
       {preview.errors.map((e) => (
@@ -26,7 +43,18 @@ export function PreviewCard({ preview, onChange, onConfirm, onDiscard }: Props) 
         </p>
       ))}
 
+      {lossy && (
+        <p className="hint notice">
+          El original es {sourceLabel(lossy)}, con pérdida. Convertirlo a {preview.format.toUpperCase()} no recupera
+          calidad, solo ocupa más. «Máxima calidad · original» guarda ese audio tal cual.
+          <button type="button" className="link" onClick={() => onChange({ ...preview, format: "best" })}>
+            Usar el original
+          </button>
+        </p>
+      )}
+
       <div className="actions">
+        <span className="meta grow-text">{formatLabel}</span>
         <button type="button" className="secondary" onClick={onDiscard}>
           Descartar
         </button>
@@ -38,7 +66,14 @@ export function PreviewCard({ preview, onChange, onConfirm, onDiscard }: Props) 
   );
 }
 
-function Group({ group, onToggle }: { group: PreviewGroup; onToggle: (checked: boolean, index?: number) => void }) {
+interface GroupProps {
+  group: PreviewGroup;
+  organize: boolean;
+  onToggle: (checked: boolean, index?: number) => void;
+  onOfficial: (index: number) => void;
+}
+
+function Group({ group, organize, onToggle, onOfficial }: GroupProps) {
   const checked = group.items.filter((i) => i.checked).length;
   const downloaded = group.items.filter((i) => i.downloaded).length;
   const duration = group.items.reduce((s, i) => s + (i.duration ?? 0), 0);
@@ -46,17 +81,27 @@ function Group({ group, onToggle }: { group: PreviewGroup; onToggle: (checked: b
   if (group.kind === "single") {
     const [item] = group.items;
     return (
-      <label className="preview-row single">
-        <input type="checkbox" checked={item.checked} onChange={(e) => onToggle(e.currentTarget.checked, 0)} />
-        <Thumb src={item.thumbnail} size={56} />
-        <span className="item-title">
-          <strong>{item.title ?? item.url}</strong>
-          <span className="meta">
-            {[item.artist, item.duration != null && formatEta(item.duration)].filter(Boolean).join(" · ")}
+      <div className="preview-single">
+        <label className="preview-row single">
+          <input type="checkbox" checked={item.checked} onChange={(e) => onToggle(e.currentTarget.checked, 0)} />
+          <Thumb src={item.thumbnail} size={56} />
+          <span className="item-title">
+            <strong>{item.title ?? item.url}</strong>
+            <span className="meta">
+              {[
+                item.artist,
+                item.duration != null && formatEta(item.duration),
+                item.source && `Origen: ${sourceLabel(item.source)}`,
+                item.topic && "YouTube Music",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+            {item.downloaded && <Downloaded date={item.downloaded.date} format={item.downloaded.format} />}
           </span>
-          {item.downloaded && <Downloaded date={item.downloaded.date} format={item.downloaded.format} />}
-        </span>
-      </label>
+        </label>
+        <OfficialSuggestion item={item} onToggle={() => onOfficial(0)} />
+      </div>
     );
   }
 
@@ -67,7 +112,12 @@ function Group({ group, onToggle }: { group: PreviewGroup; onToggle: (checked: b
         <div className="item-title">
           <strong>{group.title ?? "Playlist"}</strong>
           <span className="meta">
-            {group.items.length} canciones{duration > 0 && ` · ${formatEta(duration)}`} · carpeta «{group.folder}»
+            {group.items.length} canciones{duration > 0 && ` · ${formatEta(duration)}`} ·{" "}
+            {organize
+              ? group.album
+                ? `en Artista/«${group.folder}»`
+                : "en carpetas Artista/Álbum"
+              : `carpeta «${group.folder}»`}
             {downloaded > 0 && ` · ${downloaded} ya descargadas`}
           </span>
         </div>
@@ -107,6 +157,40 @@ function Group({ group, onToggle }: { group: PreviewGroup; onToggle: (checked: b
         ))}
       </ul>
     </section>
+  );
+}
+
+/** Propone cambiar un vídeo por su versión de YouTube Music (canal "- Topic"). */
+function OfficialSuggestion({ item, onToggle }: { item: PreviewItem; onToggle: () => void }) {
+  const o = item.official;
+  if (!o || o.state === "none") return null;
+  if (o.state === "searching") return <p className="hint official">Buscando la versión oficial en YouTube Music…</p>;
+  if (o.state === "used") {
+    return (
+      <p className="hint official">
+        Usando la versión de YouTube Music en lugar de «{o.original.title}».
+        <button type="button" className="link" onClick={onToggle}>
+          Volver al vídeo
+        </button>
+      </p>
+    );
+  }
+  const e = o.entry;
+  return (
+    <div className="official found">
+      <Thumb src={e.thumbnail} size={40} />
+      <span className="item-title">
+        <span className="meta">Versión de YouTube Music{e.topic ? " (oficial)" : ""}</span>
+        <span className="title">
+          {e.title}
+          {e.artist && ` · ${e.artist}`}
+          {e.duration != null && ` · ${formatEta(e.duration)}`}
+        </span>
+      </span>
+      <button type="button" className="secondary" onClick={onToggle}>
+        Usar esta
+      </button>
+    </div>
   );
 }
 

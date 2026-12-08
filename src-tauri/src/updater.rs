@@ -7,8 +7,8 @@
 
 use serde::Serialize;
 use tauri::AppHandle;
-use tauri_plugin_shell::process::Command;
 use tauri_plugin_shell::ShellExt;
+use tauri_plugin_shell::process::Command;
 
 use crate::download::{sidecar_path, updated_ytdlp_path, ytdlp};
 
@@ -47,14 +47,22 @@ pub async fn ytdlp_version(app: AppHandle) -> Result<YtdlpInfo, String> {
     let copy = updated_ytdlp_path(&app)?;
     if copy.is_file() {
         match version_of(app.shell().command(&copy)).await {
-            Some(v) if is_newer(&v, &bundled) => return Ok(YtdlpInfo { version: v, updated: true }),
+            Some(v) if is_newer(&v, &bundled) => {
+                return Ok(YtdlpInfo {
+                    version: v,
+                    updated: true,
+                });
+            }
             // La copia está rota o la app trae ya una versión igual o más nueva: se descarta.
             _ => {
                 let _ = std::fs::remove_file(&copy);
             }
         }
     }
-    Ok(YtdlpInfo { version: bundled, updated: false })
+    Ok(YtdlpInfo {
+        version: bundled,
+        updated: false,
+    })
 }
 
 #[tauri::command]
@@ -63,15 +71,19 @@ pub async fn update_ytdlp(app: AppHandle) -> Result<UpdateResult, String> {
     let fresh = !copy.is_file();
     if fresh {
         std::fs::create_dir_all(copy.parent().unwrap()).map_err(|e| e.to_string())?;
-        std::fs::copy(sidecar_path("yt-dlp")?, &copy).map_err(|e| format!("No se pudo preparar yt-dlp: {e}"))?;
+        std::fs::copy(sidecar_path("yt-dlp")?, &copy)
+            .map_err(|e| format!("No se pudo preparar yt-dlp: {e}"))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+            std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| e.to_string())?;
         }
     }
 
-    let before = version_of(app.shell().command(&copy)).await.unwrap_or_default();
+    let before = version_of(app.shell().command(&copy))
+        .await
+        .unwrap_or_default();
     let out = ytdlp(&app)?
         .args(["--update-to", "stable"])
         .output()
@@ -83,17 +95,26 @@ pub async fn update_ytdlp(app: AppHandle) -> Result<UpdateResult, String> {
             let _ = std::fs::remove_file(&copy);
         }
         let stderr = String::from_utf8_lossy(&out.stderr);
-        let message = stderr.lines().rev().find_map(|l| l.strip_prefix("ERROR: ")).unwrap_or("Error desconocido");
+        let message = stderr
+            .lines()
+            .rev()
+            .find_map(|l| l.strip_prefix("ERROR: "))
+            .unwrap_or("Error desconocido");
         return Err(format!("No se pudo actualizar yt-dlp: {message}"));
     }
 
-    let after = version_of(app.shell().command(&copy)).await.unwrap_or_else(|| before.clone());
+    let after = version_of(app.shell().command(&copy))
+        .await
+        .unwrap_or_else(|| before.clone());
     let changed = after != before;
     if fresh && !changed {
         // Ya estaba al día: no hace falta guardar una copia.
         let _ = std::fs::remove_file(&copy);
     }
-    Ok(UpdateResult { version: after, changed })
+    Ok(UpdateResult {
+        version: after,
+        changed,
+    })
 }
 
 #[cfg(test)]
