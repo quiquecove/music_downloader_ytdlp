@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff4d7d"/>
+      <stop offset="0.55" stop-color="#e0245e"/>
+      <stop offset="1" stop-color="#7b1fa2"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <!-- Rejilla de iconos de macOS: 824x824 con radio ~185 centrado. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#shine)"/>
+  <!-- Nota musical (corchea doble). -->
+  <g fill="#fff" transform="translate(512 430) scale(0.82) translate(-505 -460)">
+    <path d="M420 300 L700 248 V560 h-60 V352 L480 382 V620 h-60 Z"/>
+    <ellipse cx="390" cy="626" rx="86" ry="66" transform="rotate(-20 390 626)"/>
+    <ellipse cx="610" cy="566" rx="86" ry="66" transform="rotate(-20 610 566)"/>
+  </g>
+  <!-- Flecha de descarga. -->
+  <g fill="none" stroke="#fff" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M512 668 V790"/>
+    <path d="M446 728 L512 794 L578 728"/>
+  </g>
+</svg>
