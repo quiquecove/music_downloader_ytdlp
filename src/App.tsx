@@ -42,6 +42,7 @@ import {
 import { loadSettings, saveSettings } from "./settings";
 import { Theme, applyTheme, loadTheme } from "./theme";
 import { HistoryList } from "./components/HistoryList";
+import { InfoView } from "./components/InfoView";
 import { PreviewCard } from "./components/PreviewCard";
 import { QueueList } from "./components/QueueList";
 import "./App.css";
@@ -89,7 +90,7 @@ function App() {
   const [clipboardOffer, setClipboardOffer] = useState<string[] | null>(null);
   const [dragging, setDragging] = useState(false);
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
-  const [view, setView] = useState<"queue" | "history">("queue");
+  const [view, setView] = useState<"queue" | "history" | "info">("queue");
   const nextId = useRef(Math.max(0, ...restoredQueue.map((d) => d.id)) + 1);
   const batch = useRef({ done: 0, failed: 0 });
   const started = useRef(new Set<number>());
@@ -597,7 +598,17 @@ function App() {
         >
           Historial{history.length > 0 && ` (${history.length})`}
         </button>
+        <button
+          role="tab"
+          aria-selected={view === "info"}
+          className={view === "info" ? "selected" : ""}
+          onClick={() => setView("info")}
+        >
+          Información
+        </button>
       </nav>
+
+      {view === "info" && <InfoView ytdlpVersion={ytdlp?.version ?? null} />}
 
       {view === "history" && (
         <HistoryList history={history} onReveal={reveal} onRedownload={redownload} onClear={clearHistory} />
