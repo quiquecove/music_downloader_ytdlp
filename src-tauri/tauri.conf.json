@@ -41,7 +41,8 @@
       "binaries/deno"
     ],
     "macOS": {
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "hardenedRuntime": false
     },
     "shortDescription": "Descarga música con yt-dlp"
   }

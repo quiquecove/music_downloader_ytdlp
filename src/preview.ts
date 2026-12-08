@@ -87,7 +87,7 @@ function wantsOfficial(info: Extract<Resolved, { kind: "single" }>): boolean {
 
 /** Coletillas de vídeo que no ayudan a buscar la canción. Igual que TITLE_NOISE en download.rs. */
 const TITLE_NOISE =
-  /\s*[([](?:official\s+)?(?:music\s+)?(?:video|audio|visuali[sz]er|lyrics?|lyric\s+video|letra|videoclip|video\s+oficial|audio\s+oficial|clip\s+oficial|hd|hq|4k)(?:\s+oficial)?[)\]]/gi;
+  /\s*[([](?:official\s+)?(?:music\s+)?(?:video|audio|visuali[sz]er|lyrics?|lyric\s+video|letra|videoclip|video\s+oficial|audio\s+oficial|clip\s+oficial|hd|hq|4k)(?:\s+remaster(?:ed)?)?(?:\s+oficial)?[)\]]/gi;
 
 export function officialQuery(item: PreviewItem): string {
   const title = (item.title ?? "").replace(TITLE_NOISE, "").trim();

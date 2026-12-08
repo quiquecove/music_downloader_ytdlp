@@ -101,6 +101,13 @@ fn credit(v: &Value) -> Option<String> {
     Some(text).filter(|t| !t.trim().is_empty())
 }
 
+fn is_various(release: &Value) -> bool {
+    credit(release).is_some_and(|c| {
+        let c = c.to_lowercase();
+        c == "various artists" || c == "varios artistas" || c == "[unknown]"
+    })
+}
+
 /// Preferencia de edición: oficial, álbum de estudio (no recopilatorio ni directo), con fecha.
 fn release_rank(r: &Value) -> (u8, std::cmp::Reverse<String>) {
     let group = r.get("release-group");
@@ -108,8 +115,10 @@ fn release_rank(r: &Value) -> (u8, std::cmp::Reverse<String>) {
     if s(r, "status").as_deref() == Some("Official") {
         rank += 4;
     }
-    if group.and_then(|g| s(g, "primary-type")).as_deref() == Some("Album") {
-        rank += 3;
+    match group.and_then(|g| s(g, "primary-type")).as_deref() {
+        Some("Album") => rank += 3,
+        Some("Single") | Some("EP") => rank += 2,
+        _ => {}
     }
     if group
         .and_then(|g| g.get("secondary-types"))
@@ -154,7 +163,13 @@ pub fn pick(json: &str, duration: Option<f64>) -> Option<Tags> {
     if let Some(release) = recording
         .get("releases")
         .and_then(Value::as_array)
-        .and_then(|list| list.iter().max_by_key(|r| release_rank(r)))
+        // Los recopilatorios de "Varios artistas" ("Los éxitos del verano") no son el álbum de la
+        // canción, y la búsqueda no siempre dice que son recopilatorios: se descartan por el artista.
+        .and_then(|list| {
+            list.iter()
+                .filter(|r| !is_various(r))
+                .max_by_key(|r| release_rank(r))
+        })
     {
         tags.album = s(release, "title");
         tags.album_artist = credit(release).or_else(|| Some(tags.artist.clone()));
@@ -278,6 +293,26 @@ mod tests {
                 track: Some(7),
             }
         );
+    }
+
+    #[test]
+    fn skips_various_artists_compilations() {
+        let json = r#"{"recordings":[{"score":100,"title":"Tusa","length":202386,
+            "artist-credit":[{"name":"KAROL G"}],
+            "releases":[
+              {"title":"Les Hits de l'Année 2021","status":"Official","date":"2020-11-20",
+               "artist-credit":[{"name":"Various Artists"}],"release-group":{"primary-type":"Album"}},
+              {"title":"Tusa","status":"Official","date":"2019-11-07",
+               "release-group":{"primary-type":"Single"},"media":[{"track":[{"number":"1"}]}]}]}]}"#;
+        let tags = pick(json, Some(201.0)).unwrap();
+        assert_eq!(tags.album.as_deref(), Some("Tusa"));
+        assert_eq!(tags.album_artist.as_deref(), Some("KAROL G"));
+        // Si solo hay recopilatorios, mejor sin álbum que con uno equivocado.
+        let only_va = json.replace(
+            r#"{"title":"Tusa","status":"Official","date":"2019-11-07","#,
+            r#"{"title":"X","artist-credit":[{"name":"Various Artists"}],"#,
+        );
+        assert_eq!(pick(&only_va, Some(201.0)).unwrap().album, None);
     }
 
     #[test]
