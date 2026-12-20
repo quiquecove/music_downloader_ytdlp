@@ -181,12 +181,48 @@ fn read(resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Http<Str
     }
 }
 
+/// Reintentos cuando el servicio pide frenar (HTTP 429) o está saturado (503).
+const MAX_RETRIES: u32 = 6;
+
+/// Segundos que pide esperar la cabecera `Retry-After` (si viene en segundos).
+fn retry_after(resp: &ureq::http::Response<ureq::Body>) -> Option<u64> {
+    resp.headers()
+        .get("retry-after")?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 fn get_json(url: &str, headers: &[(&str, &str)]) -> Http<Value> {
-    let mut req = agent().get(url);
-    for (k, v) in headers {
-        req = req.header(*k, *v);
-    }
-    let body = read(req.call())?;
+    let agent = agent();
+    let mut attempt = 0;
+    let body = loop {
+        let mut req = agent.get(url);
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let resp = req.call();
+        if let Ok(r) = &resp {
+            let status = r.status().as_u16();
+            if (status == 429 || status == 503) && attempt < MAX_RETRIES {
+                // Espera lo que pida el servicio, o 1, 2, 4, 8… s (máx. 30 s).
+                let wait = retry_after(r).unwrap_or(1 << attempt).clamp(1, 30);
+                attempt += 1;
+                std::thread::sleep(Duration::from_secs(wait));
+                continue;
+            }
+        }
+        break read(resp).map_err(|e| match e.status {
+            Some(429) => HttpError {
+                status: e.status,
+                message: "el servicio está limitando las peticiones; espera un minuto y vuelve a probar"
+                    .into(),
+            },
+            _ => e,
+        })?;
+    };
     serde_json::from_str(&body).map_err(|e| HttpError {
         status: None,
         message: format!("Respuesta no válida: {e}"),
@@ -539,6 +575,8 @@ fn spotify(link: &Link, creds: &Credentials) -> Result<List, String> {
 const TIDAL_API: &str = "https://openapi.tidal.com/v2";
 /// Canciones por petición de `/tracks?filter[id]=…`.
 const TIDAL_CHUNK: usize = 20;
+/// Pausa entre peticiones a Tidal.
+const TIDAL_PAUSE_MS: u64 = 300;
 
 /// "PT3M25S" → 205 s.
 pub fn iso_duration(text: &str) -> Option<f64> {
@@ -687,6 +725,8 @@ fn tidal(link: &Link, creds: &Credentials, country: &str) -> Result<List, String
         } else {
             format!("{TIDAL_API}{path}")
         };
+        // Tidal limita mucho las ráfagas: un respiro entre peticiones evita casi todos los 429.
+        std::thread::sleep(Duration::from_millis(TIDAL_PAUSE_MS));
         get_json(&url, &headers).map_err(|e| match e.status {
             Some(404) => "Tidal no encuentra esta lista (¿es privada?)".to_string(),
             _ => format!("Tidal: {}", e.message),
