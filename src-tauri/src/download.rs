@@ -10,6 +10,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_shell::process::{Command, CommandChild, CommandEvent};
 
+use crate::cover;
 use crate::musicbrainz::{self, Tags};
 
 /// Prefijos que inyectamos en las plantillas de yt-dlp para reconocer nuestras líneas.
@@ -474,6 +475,8 @@ pub async fn start_download(
     target: Target,
     cookies_browser: Option<String>,
     lookup: Option<musicbrainz::Query>,
+    tags: Option<Tags>,
+    cover: Option<String>,
     on_event: Channel<DownloadEvent>,
 ) -> Result<(), String> {
     let url = url.trim().to_string();
@@ -481,7 +484,8 @@ pub async fn start_download(
         return Err("La URL está vacía".into());
     }
 
-    let tags = match lookup {
+    // Metadatos de Spotify/Tidal (si los hay) y, para lo que falte, MusicBrainz.
+    let found = match lookup {
         Some(query) => {
             downloads.pending.lock().unwrap().insert(id);
             let _ = on_event.send(DownloadEvent::Processing {
@@ -500,6 +504,14 @@ pub async fn start_download(
         }
         None => None,
     };
+    let tags = match (tags, found) {
+        (Some(given), Some(found)) => Some(given.or(found)),
+        (given, found) => given.or(found),
+    };
+    // Carátula del original: solo en formatos de audio a los que ffmpeg sabe ponérsela.
+    let cover = cover
+        .filter(|c| c.starts_with("https://"))
+        .filter(|_| !format.is_video() && format != AudioFormat::Wav);
 
     let args = build_args(
         &url,
@@ -525,8 +537,15 @@ pub async fn start_download(
                     let text = String::from_utf8_lossy(&bytes);
                     for line in text.lines() {
                         if let Some(ev) = parse_line(line) {
-                            if matches!(ev, DownloadEvent::Finished { .. }) {
+                            if let DownloadEvent::Finished { path } = &ev {
                                 finished = true;
+                                if let Some(url) = &cover {
+                                    let _ = on_event.send(DownloadEvent::Processing {
+                                        step: "Poniendo la carátula original".into(),
+                                    });
+                                    // Si falla, se queda la portada de YouTube.
+                                    let _ = cover::replace(&app, path, url).await;
+                                }
                             }
                             let _ = on_event.send(ev);
                         }

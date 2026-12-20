@@ -1,4 +1,5 @@
 import type { AudioFormat } from "./downloads";
+import type { Credentials } from "./streaming";
 
 /** Preferencias que se recuerdan entre sesiones. */
 export interface Settings {
@@ -14,6 +15,8 @@ export interface Settings {
   preferOfficial: boolean;
   /** Completar álbum, fecha y número de pista con MusicBrainz. */
   musicbrainz: boolean;
+  /** Claves de las APIs de Spotify y Tidal (solo en este equipo). */
+  credentials: Credentials;
 }
 
 const KEY = "settings";
@@ -31,6 +34,16 @@ export function loadSettings(): Partial<Settings> {
     }
     for (const key of ["watchClipboard", "organize", "preferOfficial", "musicbrainz"] as const) {
       if (typeof raw[key] === "boolean") s[key] = raw[key];
+    }
+    const c = raw.credentials;
+    if (c && typeof c === "object") {
+      const str = (v: unknown) => (typeof v === "string" ? v : "");
+      s.credentials = {
+        spotifyId: str(c.spotifyId),
+        spotifySecret: str(c.spotifySecret),
+        tidalId: str(c.tidalId),
+        tidalSecret: str(c.tidalSecret),
+      };
     }
     return s;
   } catch {

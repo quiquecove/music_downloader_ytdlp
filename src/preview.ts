@@ -1,5 +1,6 @@
 import { AudioFormat, PlaylistEntry, Resolved, SourceAudio, playlistFolder } from "./downloads";
 import { HistoryEntry, findByUrl, mediaKey } from "./history";
+import { Service, StreamingList, StreamingMatch, artistsLabel } from "./streaming";
 
 /** Una canción en la vista previa, con su casilla. */
 export interface PreviewItem {
@@ -17,6 +18,8 @@ export interface PreviewItem {
   source: SourceAudio | null;
   /** Búsqueda de la versión oficial de YouTube Music (solo canciones sueltas de YouTube). */
   official?: Official;
+  /** Canción de Spotify/Tidal y su coincidencia en YouTube Music (la URL es la de la elegida). */
+  streaming?: StreamingMatch;
 }
 
 export type Official =
@@ -36,6 +39,10 @@ export interface PreviewGroup {
   folder: string | null;
   album: boolean;
   items: PreviewItem[];
+  /** La lista viene de Spotify o Tidal. */
+  service?: Service;
+  /** Aviso del servicio (p. ej. que solo se han leído las 100 primeras). */
+  note?: string | null;
 }
 
 export interface Preview {
@@ -78,6 +85,46 @@ export function toGroup(key: string, info: Resolved, history: HistoryEntry[]): P
   };
 }
 
+/**
+ * Una playlist, álbum o canción de Spotify/Tidal. Las canciones aún no tienen URL: se buscan
+ * después en YouTube Music y empiezan desmarcadas hasta que se encuentran.
+ */
+export function toStreamingGroup(key: string, list: StreamingList): PreviewGroup {
+  const single = list.kind === "track";
+  const title = list.title ?? (single ? (list.tracks[0]?.title ?? null) : null);
+  return {
+    key,
+    kind: single ? "single" : "playlist",
+    title,
+    thumbnail: list.cover ?? list.tracks.find((t) => t.cover)?.cover ?? null,
+    folder: single ? null : (title ?? "Playlist"),
+    album: list.kind === "album",
+    service: list.service,
+    note: list.note,
+    items: list.tracks.map((t, i) => ({
+      url: "",
+      title: t.title,
+      artist: artistsLabel(t) || null,
+      duration: t.duration,
+      thumbnail: t.cover,
+      index: single ? null : (list.kind === "album" && t.trackNumber) || i + 1,
+      checked: false,
+      downloaded: null,
+      topic: false,
+      source: null,
+      streaming: { track: t, state: "searching", chosen: null, candidates: [] },
+    })),
+  };
+}
+
+/** Cambia la coincidencia de una canción de Spotify/Tidal (o la quita con null). */
+export function setStreamingMatch(item: PreviewItem, match: StreamingMatch, history: HistoryEntry[] = []): PreviewItem {
+  const url = match.chosen?.url ?? "";
+  const downloaded = (url && findByUrl(history, url)) || null;
+  const usable = !!url && (match.state === "found" || match.state === "manual");
+  return { ...item, url, streaming: match, downloaded, checked: usable && !downloaded };
+}
+
 const isYoutube = (url: string) => /^https?:\/\/([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(url);
 
 /** Vídeos de YouTube que no son de un canal "- Topic": puede haber una versión oficial mejor. */
@@ -112,7 +159,7 @@ export function pickOfficial(item: PreviewItem, results: PlaylistEntry[]): Playl
 export function needsConfirmation(p: Preview): boolean {
   if (p.errors.length > 0 || p.groups.length !== 1) return true;
   const [g] = p.groups;
-  return g.kind === "playlist" || g.items.some((i) => i.downloaded || i.official);
+  return g.kind === "playlist" || g.items.some((i) => i.downloaded || i.official || i.streaming);
 }
 
 /** Cambia una canción de la vista previa. */
@@ -193,7 +240,11 @@ export function setChecked(p: Preview, groupKey: string, checked: boolean, index
     groups: p.groups.map((g) =>
       g.key !== groupKey
         ? g
-        : { ...g, items: g.items.map((it, i) => (index === undefined || i === index ? { ...it, checked } : it)) },
+        : {
+            ...g,
+            // Las canciones de Spotify/Tidal sin coincidencia en YouTube no se pueden marcar.
+            items: g.items.map((it, i) => ((index === undefined || i === index) && it.url ? { ...it, checked } : it)),
+          },
     ),
   };
 }

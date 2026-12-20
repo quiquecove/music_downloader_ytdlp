@@ -38,9 +38,21 @@ import {
   officialQuery,
   pickOfficial,
   queueKey,
+  setStreamingMatch,
   toGroup,
+  toStreamingGroup,
   updateItem,
 } from "./preview";
+import {
+  Credentials,
+  EMPTY_CREDENTIALS,
+  StreamingMatch,
+  applyMatch,
+  fetchStreaming,
+  isStreamingUrl,
+  matchTrack,
+  toTags,
+} from "./streaming";
 import { loadSettings, saveSettings } from "./settings";
 import { Theme, applyTheme, loadTheme } from "./theme";
 import { HistoryList } from "./components/HistoryList";
@@ -57,6 +69,8 @@ const THEMES: { value: Theme; label: string }[] = [
 
 /** Enlaces que se analizan a la vez al pegar varios. */
 const RESOLVE_PARALLEL = 3;
+/** Canciones de Spotify/Tidal que se buscan a la vez en YouTube Music. */
+const MATCH_PARALLEL = 3;
 const LAST_CLIPBOARD_KEY = "lastClipboardLinks";
 
 const saved = loadSettings();
@@ -81,6 +95,7 @@ function App() {
   const [organize, setOrganize] = useState(saved.organize ?? false);
   const [preferOfficial, setPreferOfficial] = useState(saved.preferOfficial ?? true);
   const [musicbrainz, setMusicbrainz] = useState(saved.musicbrainz ?? true);
+  const [credentials, setCredentials] = useState<Credentials>(saved.credentials ?? EMPTY_CREDENTIALS);
   const [downloads, setDownloads] = useState<Download[]>(restoredQueue);
   const [ytdlp, setYtdlp] = useState<YtdlpInfo | null>(null);
   const [updating, setUpdating] = useState(false);
@@ -100,6 +115,8 @@ function App() {
   const batch = useRef({ done: 0, failed: 0 });
   const started = useRef(new Set<number>());
   const groupId = useRef(0);
+  /** Grupos de vista previa ya confirmados o descartados: sus canciones dejan de buscarse. */
+  const closedGroups = useRef(new Set<string>());
   // Para leer la vista previa actual después de esperar a yt-dlp (el usuario puede haberla tocado).
   const previewRef = useRef(preview);
   previewRef.current = preview;
@@ -108,8 +125,18 @@ function App() {
   useEffect(() => applyTheme(theme), [theme]);
   useEffect(
     () =>
-      saveSettings({ format, outputDir, cookies, concurrency, watchClipboard, organize, preferOfficial, musicbrainz }),
-    [format, outputDir, cookies, concurrency, watchClipboard, organize, preferOfficial, musicbrainz],
+      saveSettings({
+        format,
+        outputDir,
+        cookies,
+        concurrency,
+        watchClipboard,
+        organize,
+        preferOfficial,
+        musicbrainz,
+        credentials,
+      }),
+    [format, outputDir, cookies, concurrency, watchClipboard, organize, preferOfficial, musicbrainz, credentials],
   );
   useEffect(() => saveQueue(downloads), [downloads]);
 
@@ -275,7 +302,10 @@ function App() {
       while (next < links.length) {
         const i = next++;
         try {
-          groups[i] = toGroup(`g${groupId.current++}`, await resolveUrl(links[i], cookies), history);
+          const key = `g${groupId.current++}`;
+          groups[i] = isStreamingUrl(links[i])
+            ? toStreamingGroup(key, await fetchStreaming(links[i], credentials))
+            : toGroup(key, await resolveUrl(links[i], cookies), history);
         } catch (err) {
           errors.push({ url: links[i], message: String(err) });
         }
@@ -310,6 +340,41 @@ function App() {
     }
     if (errors.length < links.length) setUrl("");
     if (current || needsConfirmation(result)) searchOfficials(result.groups, cookies);
+    matchStreaming(result.groups, cookies);
+  }
+
+  /**
+   * Busca en YouTube Music las canciones de Spotify/Tidal, unas pocas a la vez. Si se descarta la
+   * vista previa (o el grupo), se deja de buscar.
+   */
+  function matchStreaming(groups: PreviewGroup[], cookies: string) {
+    const jobs = groups.flatMap((g) =>
+      g.items.flatMap((item, i) => (item.streaming?.state === "searching" ? [{ key: g.key, i, item }] : [])),
+    );
+    if (jobs.length === 0) return;
+    const set = (key: string, i: number, fn: (m: StreamingMatch) => StreamingMatch) =>
+      setPreview(
+        (p) =>
+          p &&
+          updateItem(p, key, i, (it) =>
+            // Si el usuario ya ha elegido una a mano, no se pisa.
+            it.streaming && it.streaming.state === "searching" ? setStreamingMatch(it, fn(it.streaming), history) : it,
+          ),
+      );
+    let next = 0;
+    const worker = async () => {
+      while (next < jobs.length) {
+        const { key, i, item } = jobs[next++];
+        if (closedGroups.current.has(key)) continue;
+        try {
+          const result = await matchTrack(item.streaming!.track, cookies);
+          set(key, i, (m) => applyMatch(m, result));
+        } catch (err) {
+          set(key, i, (m) => ({ ...m, state: "error", error: String(err) }));
+        }
+      }
+    };
+    for (let w = 0; w < Math.min(MATCH_PARALLEL, jobs.length); w++) worker();
   }
 
   /** Busca en segundo plano la versión oficial de los vídeos de la vista previa. */
@@ -340,8 +405,32 @@ function App() {
     return p.groups.flatMap((g) =>
       g.items
         .filter((i) => i.checked)
-        .map((i) =>
-          newDownload(nextId.current++, {
+        .map((i) => {
+          const s = i.streaming;
+          if (s) {
+            const t = s.track;
+            return newDownload(nextId.current++, {
+              url: i.url,
+              title: t.title,
+              artist: i.artist,
+              thumbnail: t.cover ?? s.chosen?.thumbnail ?? g.thumbnail,
+              organize: p.organize,
+              tags: toTags(t),
+              cover: t.cover,
+              // MusicBrainz solo hace falta si el servicio no da el álbum (Spotify sin claves).
+              lookup:
+                p.musicbrainz && !isVideo(p.format) && !t.album
+                  ? lookupQuery({ ...i, topic: true, artist: t.artists[0] ?? null })
+                  : null,
+              format: p.format,
+              outputDir: p.outputDir,
+              cookies: p.cookies,
+              playlist: g.folder,
+              index: i.index,
+              album: g.album,
+            });
+          }
+          return newDownload(nextId.current++, {
             url: i.url,
             title: i.title,
             artist: i.artist,
@@ -355,15 +444,20 @@ function App() {
             playlist: g.folder,
             index: i.index,
             album: g.album,
-          }),
-        ),
+          });
+        }),
     );
+  }
+
+  function closePreview() {
+    preview?.groups.forEach((g) => closedGroups.current.add(g.key));
+    setPreview(null);
   }
 
   function confirmPreview() {
     if (!preview) return;
     enqueue(toDownloads(preview));
-    setPreview(null);
+    closePreview();
   }
 
   function submit(e: FormEvent) {
@@ -478,7 +572,7 @@ function App() {
           <h1>Music Downloader</h1>
           <p className="subtitle">
             Pega o arrastra enlaces de canciones o playlists de YouTube, SoundCloud o cualquier web compatible con
-            yt-dlp.
+            yt-dlp. De Spotify y Tidal se copian las listas buscando cada canción en YouTube Music.
           </p>
         </div>
         <div className="theme" role="group" aria-label="Tema">
@@ -634,12 +728,7 @@ function App() {
       </form>
 
       {preview && (
-        <PreviewCard
-          preview={preview}
-          onChange={setPreview}
-          onConfirm={confirmPreview}
-          onDiscard={() => setPreview(null)}
-        />
+        <PreviewCard preview={preview} onChange={setPreview} onConfirm={confirmPreview} onDiscard={closePreview} />
       )}
 
       <nav className="tabs" role="tablist">
@@ -669,7 +758,9 @@ function App() {
         </button>
       </nav>
 
-      {view === "info" && <InfoView ytdlpVersion={ytdlp?.version ?? null} />}
+      {view === "info" && (
+        <InfoView ytdlpVersion={ytdlp?.version ?? null} credentials={credentials} onCredentials={setCredentials} />
+      )}
 
       {view === "history" && (
         <HistoryList history={history} onReveal={reveal} onRedownload={redownload} onClear={clearHistory} />

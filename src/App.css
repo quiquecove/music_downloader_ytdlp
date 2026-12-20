@@ -686,3 +686,90 @@ button.inline-link {
   font-size: inherit;
   text-decoration: underline;
 }
+
+/* Canciones de Spotify/Tidal y su coincidencia en YouTube Music. */
+.streaming-list {
+  max-height: 420px;
+}
+
+.streaming-row {
+  padding-bottom: 6px;
+}
+
+.streaming-row .match {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -2px 10px 0 calc(20px + 13px + 10px + 1.6em + 10px + 36px + 10px);
+  font-size: 0.8rem;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.match-text {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.match-text .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.match-state {
+  flex-shrink: 0;
+  font-weight: 500;
+}
+
+.streaming-row.doubtful .match-state,
+.streaming-row.none .match-state,
+.streaming-row.error .match-state {
+  color: var(--accent);
+}
+
+.match-picker {
+  margin: 6px 10px 0 calc(20px + 13px + 10px + 1.6em + 10px + 36px + 10px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.match-picker ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.match-picker .candidate {
+  text-align: left;
+  color: inherit;
+  font-weight: 400;
+}
+
+.match-picker .candidate.selected {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.match-link {
+  display: flex;
+  gap: 6px;
+}
+
+.match-link input {
+  flex: 1;
+  min-width: 0;
+}
+
+.credentials {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+}
+
+.credentials.form-gap {
+  margin-top: 8px;
+}

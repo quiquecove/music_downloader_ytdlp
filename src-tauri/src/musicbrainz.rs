@@ -35,8 +35,8 @@ pub struct Query {
 }
 
 /// Metadatos que se escriben en el archivo.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Tags {
     pub title: String,
     pub artist: String,
@@ -185,6 +185,28 @@ pub fn pick(json: &str, duration: Option<f64>) -> Option<Tags> {
             .and_then(|n| n.parse().ok());
     }
     Some(tags)
+}
+
+impl Tags {
+    /// Completa con `other` los campos que faltan (título y artista mandan los propios).
+    pub fn or(self, other: Tags) -> Tags {
+        Tags {
+            title: if self.title.is_empty() {
+                other.title
+            } else {
+                self.title
+            },
+            artist: if self.artist.is_empty() {
+                other.artist
+            } else {
+                self.artist
+            },
+            album: self.album.or(other.album),
+            album_artist: self.album_artist.or(other.album_artist),
+            date: self.date.or(other.date),
+            track: self.track.or(other.track),
+        }
+    }
 }
 
 /// Busca la canción. Bloquea: llamar desde un hilo aparte.
@@ -357,5 +379,26 @@ mod tests {
                 "§3:^§(?P<track_number>.+)$"
             ]
         );
+    }
+
+    #[test]
+    fn own_tags_win_and_musicbrainz_fills_the_rest() {
+        let own = Tags {
+            title: "Tusa".into(),
+            artist: "KAROL G, Nicki Minaj".into(),
+            ..Default::default()
+        };
+        let found = Tags {
+            title: "Tusa (remix)".into(),
+            artist: "KAROL G".into(),
+            album: Some("KG0516".into()),
+            track: Some(7),
+            ..Default::default()
+        };
+        let merged = own.or(found);
+        assert_eq!(merged.title, "Tusa");
+        assert_eq!(merged.artist, "KAROL G, Nicki Minaj");
+        assert_eq!(merged.album.as_deref(), Some("KG0516"));
+        assert_eq!(merged.track, Some(7));
     }
 }

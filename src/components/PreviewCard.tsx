@@ -1,4 +1,5 @@
-import { AudioFormat, FORMATS, formatEta, formatShort, sourceLabel } from "../downloads";
+import { useState } from "react";
+import { AudioFormat, FORMATS, PlaylistEntry, formatEta, formatShort, sourceLabel } from "../downloads";
 import { formatDate } from "../history";
 import {
   Preview,
@@ -7,9 +8,11 @@ import {
   checkedCount,
   losslessFromLossy,
   setChecked,
+  setStreamingMatch,
   toggleOfficial,
   updateItem,
 } from "../preview";
+import { SERVICE_NAME, StreamingMatch, manualEntry } from "../streaming";
 import { Thumb } from "./Thumb";
 
 interface Props {
@@ -34,6 +37,7 @@ export function PreviewCard({ preview, onChange, onConfirm, onDiscard }: Props) 
           organize={preview.organize}
           onToggle={(checked, i) => onChange(setChecked(preview, g.key, checked, i))}
           onOfficial={(i) => onChange(updateItem(preview, g.key, i, toggleOfficial))}
+          onMatch={(i, m) => onChange(updateItem(preview, g.key, i, (it) => setStreamingMatch(it, m)))}
         />
       ))}
 
@@ -71,12 +75,63 @@ interface GroupProps {
   organize: boolean;
   onToggle: (checked: boolean, index?: number) => void;
   onOfficial: (index: number) => void;
+  onMatch: (index: number, match: StreamingMatch) => void;
 }
 
-function Group({ group, organize, onToggle, onOfficial }: GroupProps) {
+function Group({ group, organize, onToggle, onOfficial, onMatch }: GroupProps) {
   const checked = group.items.filter((i) => i.checked).length;
   const downloaded = group.items.filter((i) => i.downloaded).length;
   const duration = group.items.reduce((s, i) => s + (i.duration ?? 0), 0);
+  const selectable = group.items.filter((i) => i.url).length;
+
+  if (group.service) {
+    const searching = group.items.filter((i) => i.streaming?.state === "searching").length;
+    const review = group.items.filter((i) => ["doubtful", "none", "error"].includes(i.streaming?.state ?? "")).length;
+    return (
+      <section className="preview-group">
+        <div className="preview-head">
+          <Thumb src={group.thumbnail} size={64} />
+          <div className="item-title">
+            <strong>{group.title ?? "Playlist"}</strong>
+            <span className="meta">
+              {SERVICE_NAME[group.service]} · {group.items.length} {group.items.length === 1 ? "canción" : "canciones"}
+              {duration > 0 && ` · ${formatEta(duration)}`}
+              {group.folder && ` · ${organize ? "en carpetas Artista/Álbum" : `carpeta «${group.folder}»`}`}
+            </span>
+            <span className="meta">
+              {searching > 0
+                ? `Buscando en YouTube Music… quedan ${searching}`
+                : review > 0
+                  ? `${review} para revisar: elige otra versión o pega un enlace de YouTube`
+                  : "Todas encontradas en YouTube Music"}
+            </span>
+          </div>
+          {group.items.length > 1 && (
+            <div className="select-all">
+              <button type="button" className="link" onClick={() => onToggle(true)} disabled={checked === selectable}>
+                Todas
+              </button>
+              <button type="button" className="link" onClick={() => onToggle(false)} disabled={checked === 0}>
+                Ninguna
+              </button>
+            </div>
+          )}
+        </div>
+        {group.note && <p className="hint notice">{group.note}</p>}
+        <ul className="preview-list streaming-list">
+          {group.items.map((item, i) => (
+            <StreamingRow
+              key={i}
+              item={item}
+              position={item.index ?? i + 1}
+              onToggle={(c) => onToggle(c, i)}
+              onMatch={(m) => onMatch(i, m)}
+            />
+          ))}
+        </ul>
+      </section>
+    );
+  }
 
   if (group.kind === "single") {
     const [item] = group.items;
@@ -157,6 +212,124 @@ function Group({ group, organize, onToggle, onOfficial }: GroupProps) {
         ))}
       </ul>
     </section>
+  );
+}
+
+const MATCH_LABEL: Record<StreamingMatch["state"], string> = {
+  searching: "Buscando en YouTube Music…",
+  found: "YouTube:",
+  doubtful: "Revisa: no cuadra del todo",
+  none: "No encontrada en YouTube Music",
+  manual: "Elegida a mano:",
+  error: "No se ha podido buscar",
+};
+
+/** Una canción de Spotify/Tidal: el original arriba y, debajo, la versión de YouTube que se bajará. */
+function StreamingRow({
+  item,
+  position,
+  onToggle,
+  onMatch,
+}: {
+  item: PreviewItem;
+  position: number;
+  onToggle: (checked: boolean) => void;
+  onMatch: (m: StreamingMatch) => void;
+}) {
+  const m = item.streaming!;
+  const [open, setOpen] = useState(false);
+  const [link, setLink] = useState("");
+  const chosen = m.chosen;
+  const off = chosen?.duration != null && item.duration != null ? Math.round(chosen.duration - item.duration) : null;
+
+  function choose(entry: PlaylistEntry) {
+    onMatch({ ...m, state: "manual", chosen: entry });
+    setOpen(false);
+    setLink("");
+  }
+
+  const pasted = manualEntry(link);
+  return (
+    <li className={`streaming-row ${m.state}`}>
+      <label className="preview-row">
+        <input
+          type="checkbox"
+          checked={item.checked}
+          disabled={!item.url}
+          onChange={(e) => onToggle(e.currentTarget.checked)}
+        />
+        <span className="index">{String(position).padStart(2, "0")}</span>
+        <Thumb src={item.thumbnail} size={36} />
+        <span className="item-title">
+          <span className="title">{item.title}</span>
+          <span className="meta">
+            {item.artist}
+            {item.downloaded && <Downloaded date={item.downloaded.date} format={item.downloaded.format} />}
+          </span>
+        </span>
+        <span className="meta duration">{formatEta(item.duration)}</span>
+      </label>
+      <div className="match">
+        <span className="match-text">
+          {MATCH_LABEL[m.state] && <span className="match-state">{MATCH_LABEL[m.state]}</span>}
+          {chosen && (
+            <span className="title" title={chosen.url}>
+              {[
+                chosen.title ?? chosen.url,
+                chosen.artist,
+                chosen.duration != null && formatEta(chosen.duration),
+                off != null && Math.abs(off) >= 3 && `${off > 0 ? "+" : ""}${off} s`,
+                chosen.topic && "YouTube Music",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          )}
+          {m.state === "error" && m.error && <span className="title">{m.error}</span>}
+        </span>
+        {m.state !== "searching" && (
+          <button type="button" className="link" onClick={() => setOpen(!open)} aria-expanded={open}>
+            {open ? "Cerrar" : "Cambiar"}
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="match-picker">
+          {m.candidates.length > 0 && (
+            <ul>
+              {m.candidates.map((c) => (
+                <li key={c.url}>
+                  <button
+                    type="button"
+                    className={`link candidate ${c.url === chosen?.url ? "selected" : ""}`}
+                    onClick={() => choose(c)}
+                  >
+                    {c.title ?? c.url}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <form
+            className="match-link"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (pasted) choose(pasted);
+            }}
+          >
+            <input
+              type="url"
+              placeholder="O pega un enlace de YouTube"
+              value={link}
+              onChange={(e) => setLink(e.currentTarget.value)}
+            />
+            <button type="submit" className="secondary" disabled={!pasted}>
+              Usar
+            </button>
+          </form>
+        </div>
+      )}
+    </li>
   );
 }
 

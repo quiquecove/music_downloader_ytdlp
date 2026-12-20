@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { Tags } from "./streaming";
 
 export type AudioFormat = "best" | "alac" | "flac" | "mp3" | "wav" | "mp4" | "video4k";
 
@@ -105,6 +106,10 @@ export interface Download {
   organize?: boolean;
   /** Artista y título para completar los metadatos con MusicBrainz (null = no buscar). */
   lookup?: { artist: string; title: string; duration: number | null } | null;
+  /** Metadatos de Spotify/Tidal: mandan sobre los de YouTube (MusicBrainz solo completa lo que falte). */
+  tags?: Tags | null;
+  /** Carátula original de Spotify/Tidal, que sustituye a la miniatura de YouTube. */
+  cover?: string | null;
   /** Audio de origen, p. ej. "Opus 160 kbps". */
   source?: string | null;
   status: DownloadStatus;
@@ -136,6 +141,8 @@ export function startDownload(d: Download, onEvent: (e: DownloadEvent) => void):
     },
     cookiesBrowser: d.cookies || null,
     lookup: d.lookup ?? null,
+    tags: d.tags ?? null,
+    cover: d.cover ?? null,
     onEvent: channel,
   });
 }
@@ -189,7 +196,17 @@ export function newDownload(
     Partial<
       Pick<
         Download,
-        "playlist" | "index" | "title" | "album" | "thumbnail" | "artist" | "organize" | "source" | "lookup"
+        | "playlist"
+        | "index"
+        | "title"
+        | "album"
+        | "thumbnail"
+        | "artist"
+        | "organize"
+        | "source"
+        | "lookup"
+        | "tags"
+        | "cover"
       >
     >,
 ): Download {

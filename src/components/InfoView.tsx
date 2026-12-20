@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import type { Credentials } from "../streaming";
 
 const SUPPORTED_SITES = "https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md";
 
@@ -36,7 +37,16 @@ const SOURCES: { site: string; quality: string; notes: string }[] = [
   },
 ];
 
-export function InfoView({ ytdlpVersion }: { ytdlpVersion: string | null }) {
+const SPOTIFY_DASHBOARD = "https://developer.spotify.com/dashboard";
+const TIDAL_DASHBOARD = "https://developer.tidal.com/dashboard";
+
+interface Props {
+  ytdlpVersion: string | null;
+  credentials: Credentials;
+  onCredentials: (c: Credentials) => void;
+}
+
+export function InfoView({ ytdlpVersion, credentials, onCredentials }: Props) {
   const [appVersion, setAppVersion] = useState<string | null>(null);
   useEffect(() => {
     getVersion()
@@ -56,7 +66,8 @@ export function InfoView({ ytdlpVersion }: { ytdlpVersion: string | null }) {
         <p>
           La app usa yt-dlp, así que acepta enlaces de más de mil webs, no solo YouTube. Puedes ver la lista completa en{" "}
           {link(SUPPORTED_SITES, "webs compatibles con yt-dlp")}. Tidal, Spotify, Apple Music y Amazon Music no se
-          pueden descargar porque protegen el audio con DRM.
+          pueden descargar porque protegen el audio con DRM. Eso sí, de Spotify y Tidal se pueden copiar playlists y
+          álbumes: la app lee la lista y busca cada canción en YouTube Music (más abajo).
         </p>
         <table className="info-table">
           <thead>
@@ -78,6 +89,53 @@ export function InfoView({ ytdlpVersion }: { ytdlpVersion: string | null }) {
             ))}
           </tbody>
         </table>
+      </article>
+
+      <article className="card">
+        <h2>Playlists de Spotify y Tidal</h2>
+        <p>
+          Pega el enlace de una playlist, álbum o canción de Spotify o Tidal. La app lee títulos, artistas, álbum y
+          carátula, busca cada canción en YouTube Music y te enseña qué ha encontrado antes de descargar. Las dudosas
+          aparecen desmarcadas: pulsa «Cambiar» para elegir otra versión o pegar un enlace de YouTube. El audio sale de
+          YouTube (Opus ~130–160 kbps, o AAC 256 kbps con Premium), no de Spotify ni de Tidal; los metadatos y la
+          carátula sí son los del original.
+        </p>
+        <ul>
+          <li>
+            <strong>Spotify</strong> funciona sin claves para listas públicas, pero entonces solo lee las 100 primeras
+            canciones y sin álbum (lo completa MusicBrainz si está activado). Con un client ID y secret propios lee
+            listas enteras con álbum y carátula: se crean gratis en el{" "}
+            {link(SPOTIFY_DASHBOARD, "panel de desarrolladores de Spotify")} (pide cuenta Premium). Las playlists
+            editoriales de Spotify («Top 50», «Éxitos España»…) no se pueden leer con la API, y las privadas tampoco.
+          </li>
+          <li>
+            <strong>Tidal</strong> necesita un client ID y secret gratuitos de{" "}
+            {link(TIDAL_DASHBOARD, "developer.tidal.com")} (crea una app; no pide nada más). Lee playlists públicas y
+            álbumes.
+          </li>
+        </ul>
+        <div className="credentials form-gap">
+          {(
+            [
+              ["spotifyId", "Spotify · Client ID"],
+              ["spotifySecret", "Spotify · Client secret"],
+              ["tidalId", "Tidal · Client ID"],
+              ["tidalSecret", "Tidal · Client secret"],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key}>
+              {label}
+              <input
+                type={key.endsWith("Secret") ? "password" : "text"}
+                value={credentials[key]}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => onCredentials({ ...credentials, [key]: e.currentTarget.value.trim() })}
+              />
+            </label>
+          ))}
+        </div>
+        <p className="hint">Las claves se guardan solo en este ordenador.</p>
       </article>
 
       <article className="card">
@@ -135,8 +193,8 @@ export function InfoView({ ytdlpVersion }: { ytdlpVersion: string | null }) {
             Con MusicBrainz activado también se guardan el álbum y la fecha, pero solo si la coincidencia es clara.
           </li>
           <li>
-            <strong>Si algo deja de funcionar</strong> con YouTube, pulsa «Buscar actualizaciones» abajo. Las webs cambian
-            a menudo y yt-dlp se actualiza casi cada semana.
+            <strong>Si algo deja de funcionar</strong> con YouTube, pulsa «Buscar actualizaciones» abajo. Las webs
+            cambian a menudo y yt-dlp se actualiza casi cada semana.
           </li>
         </ul>
       </article>

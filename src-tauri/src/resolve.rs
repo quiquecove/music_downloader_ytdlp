@@ -164,7 +164,7 @@ pub fn parse_info(original_url: &str, json: &str) -> Result<Resolved, String> {
     })
 }
 
-fn parse_entries(info: &Value) -> Vec<Entry> {
+pub fn parse_entries(info: &Value) -> Vec<Entry> {
     info.get("entries")
         .and_then(Value::as_array)
         .map(|list| {
@@ -243,7 +243,7 @@ pub async fn search_music(
 }
 
 /// Ejecuta `yt-dlp --flat-playlist -J` y devuelve el JSON.
-async fn info_json(
+pub async fn info_json(
     app: &AppHandle,
     url: &str,
     cookies_browser: Option<&str>,

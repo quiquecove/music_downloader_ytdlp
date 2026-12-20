@@ -83,6 +83,7 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 - **Vídeo**: «Vídeo MP4 · 1080p» (H.264, se ve en cualquier sitio) y «Vídeo 4K · MKV» (máxima resolución), con subtítulos en español e inglés.
 - **Carpetas Artista/Álbum**: opción para guardar como `Artista/Álbum/NN - Canción`.
 - **Versión oficial**: al pegar un vídeo de YouTube busca su versión de YouTube Music ("- Topic") y te la ofrece.
+- **Playlists de Spotify y Tidal**: pega el enlace de una playlist, álbum o canción. La app lee la lista (título, artistas, álbum, carátula), busca cada canción en YouTube Music comparando título, artista y duración, y te enseña la coincidencia antes de descargar; las dudosas salen desmarcadas y puedes elegir otra o pegar un enlace de YouTube. El archivo lleva los metadatos y la carátula del original (la carátula en MP3, FLAC y ALAC/M4A). El audio es el de YouTube, no el de Spotify o Tidal. Spotify funciona sin claves con listas públicas (hasta 100 canciones, sin álbum); con un client ID/secret propio (Información › Playlists de Spotify y Tidal) lee listas enteras. Tidal necesita un client ID/secret gratuito de developer.tidal.com. Las playlists editoriales de Spotify y las privadas no se pueden leer.
 - **MusicBrainz**: completa álbum, fecha, artista del álbum y número de pista si encuentra la canción con seguridad.
 - **Calidad de origen**: la vista previa muestra el códec y el bitrate reales y avisa si conviertes audio con pérdida a FLAC/ALAC/WAV.
 - **Vista previa**: playlists y lotes de enlaces muestran portada, artista y duración con una casilla por canción. Lo que ya tienes descargado aparece desmarcado.
@@ -114,9 +115,13 @@ src/                   Frontend React
   downloads.ts         Tipos, presets, llamadas al backend y reducer de eventos
   history.ts           Historial y detección de duplicados
   settings.ts          Preferencias que se recuerdan entre sesiones
+  streaming.ts         Playlists de Spotify/Tidal: tipos y llamadas al backend
 src-tauri/src/
   download.rs          Lanza yt-dlp, parsea su progreso y lo envía por un Channel
   resolve.rs           Detecta si una URL es canción o playlist (yt-dlp --flat-playlist -J)
+  streaming.rs         Lee playlists, álbumes y canciones de Spotify (API o página pública) y Tidal (API)
+  matcher.rs           Busca cada canción de Spotify/Tidal en YouTube Music y valora las candidatas
+  cover.rs             Pone la carátula original con ffmpeg, sin recodificar
   updater.rs           Actualiza yt-dlp en la carpeta de datos de la app
 scripts/
   fetch-sidecars.mjs   Descarga los binarios por plataforma

@@ -1,6 +1,9 @@
+mod cover;
 mod download;
+mod matcher;
 mod musicbrainz;
 mod resolve;
+mod streaming;
 mod updater;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -20,6 +23,8 @@ pub fn run() {
             download::cancel_download,
             resolve::resolve_url,
             resolve::search_music,
+            streaming::fetch_streaming,
+            matcher::match_track,
             updater::ytdlp_version,
             updater::update_ytdlp,
         ])
