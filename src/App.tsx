@@ -642,171 +642,179 @@ function App() {
         </div>
       )}
 
-      <form className="card form" onSubmit={submit}>
-        <textarea
-          className="url"
-          placeholder="Enlace de una canción o de una playlist (puedes pegar varios, uno por línea)"
-          value={url}
-          rows={Math.min(Math.max(lines, 1), 5)}
-          onChange={(e) => setUrl(e.currentTarget.value)}
-          onKeyDown={onUrlKeyDown}
-          autoFocus
-        />
-        <div className="presets" role="radiogroup" aria-label="Preset">
-          {FORMATS.map((f) => [
-            f.value === "mp4" && <span key="sep" className="presets-sep" aria-hidden="true" />,
-            <button
-              key={f.value}
-              type="button"
-              role="radio"
-              aria-checked={format === f.value}
-              className={format === f.value ? "selected" : ""}
-              onClick={() => setFormat(f.value)}
-            >
-              {f.label}
-            </button>,
-          ])}
-        </div>
-        {formatHint && <p className="hint">{formatHint}</p>}
-        <div className="row">
-          <label>
-            Cookies del navegador
-            <select value={cookies} onChange={(e) => setCookies(e.currentTarget.value)}>
-              {BROWSERS.map((b) => (
-                <option key={b.value} value={b.value}>
-                  {b.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="grow">
-            Carpeta de destino
-            <div className="folder">
-              <span title={outputDir}>{outputDir || "Elige una carpeta"}</span>
-              <button type="button" className="secondary" onClick={chooseFolder}>
-                Cambiar
-              </button>
-            </div>
-          </label>
-        </div>
-        <div className="options">
-          <label className="inline check">
-            <input type="checkbox" checked={organize} onChange={(e) => setOrganize(e.currentTarget.checked)} />
-            Ordenar en carpetas Artista/Álbum
-          </label>
-          <label className="inline check">
-            <input
-              type="checkbox"
-              checked={preferOfficial}
-              onChange={(e) => setPreferOfficial(e.currentTarget.checked)}
+      {/* En ventanas anchas (pantalla completa) estas dos columnas van lado a lado. */}
+      <div className="columns">
+        <section className="col col-input">
+          <form className="card form" onSubmit={submit}>
+            <textarea
+              className="url"
+              placeholder="Enlace de una canción o de una playlist (puedes pegar varios, uno por línea)"
+              value={url}
+              rows={Math.min(Math.max(lines, 1), 5)}
+              onChange={(e) => setUrl(e.currentTarget.value)}
+              onKeyDown={onUrlKeyDown}
+              autoFocus
             />
-            Buscar la versión oficial de YouTube Music
-          </label>
-          <label className="inline check" title="Álbum, fecha y número de pista de la base de datos libre MusicBrainz">
-            <input type="checkbox" checked={musicbrainz} onChange={(e) => setMusicbrainz(e.currentTarget.checked)} />
-            Completar metadatos con MusicBrainz
-          </label>
-        </div>
-        {cookies && (
-          <p className="hint">
-            Usa tu sesión de {BROWSERS.find((b) => b.value === cookies)?.label} (por ejemplo, para YouTube Music
-            Premium).
-            {cookies === "safari" &&
-              " En Mac, Safari exige dar a la app «Acceso total al disco» en Ajustes › Privacidad."}
-            {cookies !== "safari" && cookies !== "firefox" && " En Mac te pedirá permiso del llavero la primera vez."}
-          </p>
-        )}
-        <button type="submit" disabled={!url.trim() || !outputDir || !!resolving}>
-          {resolving
-            ? resolving.total > 1
-              ? `Analizando enlaces… ${resolving.done} de ${resolving.total}`
-              : "Analizando enlace…"
-            : preview
-              ? "Añadir a la vista previa"
-              : "Añadir a la cola"}
-        </button>
-      </form>
-
-      {preview && (
-        <PreviewCard preview={preview} onChange={setPreview} onConfirm={confirmPreview} onDiscard={closePreview} />
-      )}
-
-      <nav className="tabs" role="tablist">
-        <button
-          role="tab"
-          aria-selected={view === "queue"}
-          className={view === "queue" ? "selected" : ""}
-          onClick={() => setView("queue")}
-        >
-          Cola{downloads.length > 0 && ` (${downloads.length})`}
-        </button>
-        <button
-          role="tab"
-          aria-selected={view === "history"}
-          className={view === "history" ? "selected" : ""}
-          onClick={() => setView("history")}
-        >
-          Historial{history.length > 0 && ` (${history.length})`}
-        </button>
-        <button
-          role="tab"
-          aria-selected={view === "info"}
-          className={view === "info" ? "selected" : ""}
-          onClick={() => setView("info")}
-        >
-          Información
-        </button>
-      </nav>
-
-      {view === "info" && (
-        <InfoView ytdlpVersion={ytdlp?.version ?? null} credentials={credentials} onCredentials={setCredentials} />
-      )}
-
-      {view === "history" && (
-        <HistoryList history={history} onReveal={reveal} onRedownload={redownload} onClear={clearHistory} />
-      )}
-
-      {view === "queue" && downloads.length > 0 && (
-        <div className="toolbar">
-          <span className="meta">
-            {[
-              running && `${running} descargando`,
-              queued && `${queued} en cola`,
-              done && `${done} completadas`,
-              failed && `${failed} con error o canceladas`,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
-          <label className="inline">
-            A la vez
-            <select value={concurrency} onChange={(e) => setConcurrency(Number(e.currentTarget.value))}>
-              {[1, 2, 3, 4, 5].map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          </label>
-          {failed > 0 && (
-            <button className="secondary" onClick={retryFailed}>
-              Reintentar
+            <div className="presets" role="radiogroup" aria-label="Preset">
+              {FORMATS.map((f) => [
+                f.value === "mp4" && <span key="sep" className="presets-sep" aria-hidden="true" />,
+                <button
+                  key={f.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={format === f.value}
+                  className={format === f.value ? "selected" : ""}
+                  onClick={() => setFormat(f.value)}
+                >
+                  {f.label}
+                </button>,
+              ])}
+            </div>
+            {formatHint && <p className="hint">{formatHint}</p>}
+            <div className="row">
+              <label>
+                Cookies del navegador
+                <select value={cookies} onChange={(e) => setCookies(e.currentTarget.value)}>
+                  {BROWSERS.map((b) => (
+                    <option key={b.value} value={b.value}>
+                      {b.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="grow">
+                Carpeta de destino
+                <div className="folder">
+                  <span title={outputDir}>{outputDir || "Elige una carpeta"}</span>
+                  <button type="button" className="secondary" onClick={chooseFolder}>
+                    Cambiar
+                  </button>
+                </div>
+              </label>
+            </div>
+            <div className="options">
+              <label className="inline check">
+                <input type="checkbox" checked={organize} onChange={(e) => setOrganize(e.currentTarget.checked)} />
+                Ordenar en carpetas Artista/Álbum
+              </label>
+              <label className="inline check">
+                <input
+                  type="checkbox"
+                  checked={preferOfficial}
+                  onChange={(e) => setPreferOfficial(e.currentTarget.checked)}
+                />
+                Buscar la versión oficial de YouTube Music
+              </label>
+              <label className="inline check" title="Álbum, fecha y número de pista de la base de datos libre MusicBrainz">
+                <input type="checkbox" checked={musicbrainz} onChange={(e) => setMusicbrainz(e.currentTarget.checked)} />
+                Completar metadatos con MusicBrainz
+              </label>
+            </div>
+            {cookies && (
+              <p className="hint">
+                Usa tu sesión de {BROWSERS.find((b) => b.value === cookies)?.label} (por ejemplo, para YouTube Music
+                Premium).
+                {cookies === "safari" &&
+                  " En Mac, Safari exige dar a la app «Acceso total al disco» en Ajustes › Privacidad."}
+                {cookies !== "safari" && cookies !== "firefox" && " En Mac te pedirá permiso del llavero la primera vez."}
+              </p>
+            )}
+            <button type="submit" disabled={!url.trim() || !outputDir || !!resolving}>
+              {resolving
+                ? resolving.total > 1
+                  ? `Analizando enlaces… ${resolving.done} de ${resolving.total}`
+                  : "Analizando enlace…"
+                : preview
+                  ? "Añadir a la vista previa"
+                  : "Añadir a la cola"}
             </button>
-          )}
-          {(running > 0 || queued > 0) && (
-            <button className="secondary" onClick={cancelAll}>
-              Cancelar todo
-            </button>
-          )}
-          {(done > 0 || downloads.some((d) => d.status === "cancelled")) && (
-            <button className="secondary" onClick={clearFinished}>
-              Limpiar
-            </button>
-          )}
-        </div>
-      )}
+          </form>
 
-      {view === "queue" && <QueueList downloads={downloads} onCancel={cancel} onRetry={retry} onReveal={reveal} />}
+          {preview && (
+            <PreviewCard preview={preview} onChange={setPreview} onConfirm={confirmPreview} onDiscard={closePreview} />
+          )}
+
+        </section>
+
+        <section className="col col-output">
+          <nav className="tabs" role="tablist">
+            <button
+              role="tab"
+              aria-selected={view === "queue"}
+              className={view === "queue" ? "selected" : ""}
+              onClick={() => setView("queue")}
+            >
+              Cola{downloads.length > 0 && ` (${downloads.length})`}
+            </button>
+            <button
+              role="tab"
+              aria-selected={view === "history"}
+              className={view === "history" ? "selected" : ""}
+              onClick={() => setView("history")}
+            >
+              Historial{history.length > 0 && ` (${history.length})`}
+            </button>
+            <button
+              role="tab"
+              aria-selected={view === "info"}
+              className={view === "info" ? "selected" : ""}
+              onClick={() => setView("info")}
+            >
+              Información
+            </button>
+          </nav>
+
+          {view === "info" && (
+            <InfoView ytdlpVersion={ytdlp?.version ?? null} credentials={credentials} onCredentials={setCredentials} />
+          )}
+
+          {view === "history" && (
+            <HistoryList history={history} onReveal={reveal} onRedownload={redownload} onClear={clearHistory} />
+          )}
+
+          {view === "queue" && downloads.length > 0 && (
+            <div className="toolbar">
+              <span className="meta">
+                {[
+                  running && `${running} descargando`,
+                  queued && `${queued} en cola`,
+                  done && `${done} completadas`,
+                  failed && `${failed} con error o canceladas`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+              <label className="inline">
+                A la vez
+                <select value={concurrency} onChange={(e) => setConcurrency(Number(e.currentTarget.value))}>
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {failed > 0 && (
+                <button className="secondary" onClick={retryFailed}>
+                  Reintentar
+                </button>
+              )}
+              {(running > 0 || queued > 0) && (
+                <button className="secondary" onClick={cancelAll}>
+                  Cancelar todo
+                </button>
+              )}
+              {(done > 0 || downloads.some((d) => d.status === "cancelled")) && (
+                <button className="secondary" onClick={clearFinished}>
+                  Limpiar
+                </button>
+              )}
+            </div>
+          )}
+
+          {view === "queue" && <QueueList downloads={downloads} onCancel={cancel} onRetry={retry} onReveal={reveal} />}
+        </section>
+      </div>
 
       <footer className="footer meta">
         <span>

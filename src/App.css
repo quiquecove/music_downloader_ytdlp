@@ -47,6 +47,7 @@ body {
 }
 
 .app {
+  /* Crece con la ventana (pantalla completa) sin que las líneas queden kilométricas. */
   max-width: 820px;
   margin: 0 auto;
   padding: 24px;
@@ -476,7 +477,8 @@ textarea::placeholder {
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: 320px;
+  /* En ventanas altas (pantalla completa) la lista aprovecha el espacio. */
+  max-height: max(320px, calc(100vh - 360px));
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -689,7 +691,7 @@ button.inline-link {
 
 /* Canciones de Spotify/Tidal y su coincidencia en YouTube Music. */
 .streaming-list {
-  max-height: 420px;
+  max-height: max(420px, calc(100vh - 300px));
 }
 
 .streaming-row {
@@ -772,4 +774,57 @@ button.inline-link {
 
 .credentials.form-gap {
   margin-top: 8px;
+}
+
+/* Columnas: en ventanas normales van una debajo de otra, como siempre. */
+.columns,
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/*
+ * Ventanas anchas (pantalla completa): enlace, formato y vista previa a la izquierda; cola,
+ * historial e información a la derecha, con su propio scroll para que no haya que bajar.
+ */
+@media (min-width: 1180px) {
+  .app {
+    max-width: 1680px;
+    padding: 24px 32px;
+    min-height: 100vh;
+  }
+
+  .columns {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 24px;
+    flex: 1;
+  }
+
+  .col-input {
+    flex: 5 1 0;
+    position: sticky;
+    top: 16px;
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+  }
+
+  .col-output {
+    flex: 6 1 0;
+  }
+
+  .col-output > .list {
+    max-height: calc(100vh - 230px);
+    overflow-y: auto;
+  }
+
+  .preview-list {
+    max-height: max(240px, calc(100vh - 640px));
+  }
+
+  .streaming-list {
+    max-height: max(320px, calc(100vh - 560px));
+  }
 }
