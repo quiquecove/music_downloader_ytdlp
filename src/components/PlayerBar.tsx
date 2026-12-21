@@ -10,10 +10,11 @@ interface Props {
   player: Player;
   queueOpen: boolean;
   onToggleQueue: () => void;
+  onFullScreen: () => void;
 }
 
 /** Barra fija abajo: canción actual, controles, progreso y volumen. */
-export function PlayerBar({ player: p, queueOpen, onToggleQueue }: Props) {
+export function PlayerBar({ player: p, queueOpen, onToggleQueue, onFullScreen }: Props) {
   const t = p.current;
   if (!t) return null;
   const max = p.duration || t.duration || 0;
@@ -22,7 +23,9 @@ export function PlayerBar({ player: p, queueOpen, onToggleQueue }: Props) {
   return (
     <div className="player-bar" role="region" aria-label="Reproductor">
       <div className="player-now">
-        <Thumb key={t.path} src={coverSrc(t.path)} size={48} />
+        <button type="button" className="cover-btn" title="Pantalla completa" onClick={onFullScreen}>
+          <Thumb key={t.path} src={coverSrc(t.path)} size={48} />
+        </button>
         <div className="player-text">
           <strong title={t.title}>{t.title}</strong>
           <span className={`meta ${p.error ? "player-error" : ""}`} title={status ?? undefined}>
@@ -112,6 +115,9 @@ export function PlayerBar({ player: p, queueOpen, onToggleQueue }: Props) {
           onClick={onToggleQueue}
         >
           <Icon name="queue" size={20} />
+        </button>
+        <button type="button" className="icon-btn" title="Pantalla completa" onClick={onFullScreen}>
+          <Icon name="expand" size={18} />
         </button>
       </div>
     </div>

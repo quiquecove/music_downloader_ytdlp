@@ -15,6 +15,8 @@ const PATHS = {
   playNext: "M3 6h13v2H3V6Zm0 5h9v2H3v-2Zm0 5h9v2H3v-2Zm12-4h2v3h3v2h-3v3h-2v-3h-3v-2h3v-3Z",
   add: "M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5Z",
   back: "M15.4 5 8.4 12l7 7 1.4-1.4L11.2 12l5.6-5.6L15.4 5Z",
+  expand: "M4 4h6v2H7.4l3.3 3.3-1.4 1.4L6 7.4V10H4V4Zm10 0h6v6h-2V7.4l-3.3 3.3-1.4-1.4L16.6 6H14V4ZM9.3 13.3l1.4 1.4L7.4 18H10v2H4v-6h2v2.6l3.3-3.3Zm5.4 0 3.3 3.3V14h2v6h-6v-2h2.6l-3.3-3.3 1.4-1.4Z",
+  collapse: "M9 3h2v8H3V9h4.6L3.3 4.7l1.4-1.4L9 7.6V3Zm10.7.3 1.4 1.4L16.4 9H21v2h-8V3h2v4.6l4.7-4.3ZM3 13h8v8H9v-4.6l-4.3 4.3-1.4-1.4L7.6 15H3v-2Zm10 0h8v2h-4.6l4.3 4.3-1.4 1.4-4.3-4.3V21h-2v-8Z",
   refresh: "M17.6 6.4A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.8-4.2L13 11h7V4l-2.4 2.4Z",
 } as const;
 

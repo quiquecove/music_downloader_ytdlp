@@ -1,4 +1,4 @@
-import { DragEvent, FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
+import { DragEvent, FormEvent, KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
@@ -62,6 +62,7 @@ import { QueueList } from "./components/QueueList";
 import { LibraryView } from "./components/LibraryView";
 import { PlayQueue } from "./components/PlayQueue";
 import { PlayerBar } from "./components/PlayerBar";
+import { FullPlayer } from "./components/FullPlayer";
 import { usePlayer } from "./usePlayer";
 import "./App.css";
 
@@ -132,6 +133,8 @@ function App() {
   const [libraryVersion, setLibraryVersion] = useState(0);
   const libraryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const player = usePlayer();
+  const [fullPlayer, setFullPlayer] = useState(false);
+  const closeFullPlayer = useCallback(() => setFullPlayer(false), []);
   const nextId = useRef(Math.max(0, ...restoredQueue.map((d) => d.id)) + 1);
   const batch = useRef({ done: 0, failed: 0 });
   const started = useRef(new Set<number>());
@@ -899,7 +902,9 @@ function App() {
         player={player}
         queueOpen={view === "playing"}
         onToggleQueue={() => setView(view === "playing" ? lastView : "playing")}
+        onFullScreen={() => setFullPlayer(true)}
       />
+      {fullPlayer && <FullPlayer player={player} onClose={closeFullPlayer} />}
     </main>
   );
 }
