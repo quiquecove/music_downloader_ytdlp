@@ -1,0 +1,334 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Track, audioSrc, coverSrc, fallbackFile, readTracks, trackArtist } from "./library";
+import {
+  QueueState,
+  advance,
+  back,
+  clear,
+  cycleRepeat,
+  enqueue,
+  jump,
+  loadQueue,
+  move,
+  playTracks,
+  remove,
+  saveQueue,
+  setShuffle,
+} from "./player";
+
+const POSITION_KEY = "playerPosition";
+const VOLUME_KEY = "playerVolume";
+/** "Anterior" reinicia la canción si ya lleva este tiempo sonando. */
+const RESTART_AFTER = 3;
+
+function loadVolume() {
+  const v = Number(localStorage.getItem(VOLUME_KEY));
+  return Number.isFinite(v) && v >= 0 && v <= 1 && localStorage.getItem(VOLUME_KEY) !== null ? v : 0.8;
+}
+
+function isTyping(target: EventTarget | null) {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(el.tagName);
+}
+
+export type Player = ReturnType<typeof usePlayer>;
+
+/** Reproductor: un `<audio>` del WebView y la cola de player.ts. */
+export function usePlayer() {
+  const audio = useMemo(() => new Audio(), []);
+  const [queue, setQueue] = useState<QueueState>(loadQueue);
+  const [playing, setPlaying] = useState(false);
+  const [time, setTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVolumeState] = useState(loadVolume);
+  const [muted, setMuted] = useState(false);
+  const [converting, setConverting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  /** La cola guardada se puede reproducir cuando Rust ha dado permiso a sus archivos. */
+  const [ready, setReady] = useState(queue.items.length === 0);
+
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  /** Si al cambiar de canción hay que empezar a sonar (al abrir la app, no). */
+  const wantPlay = useRef(false);
+  const fallbackTried = useRef(false);
+  const restorePosition = useRef(Number(localStorage.getItem(POSITION_KEY)) || 0);
+  const lastSaved = useRef(0);
+
+  const item = queue.items[queue.index];
+  const current = item?.track ?? null;
+
+  useEffect(() => saveQueue(queue), [queue]);
+
+  useEffect(() => {
+    audio.volume = volume;
+    audio.muted = muted;
+    localStorage.setItem(VOLUME_KEY, String(volume));
+  }, [audio, volume, muted]);
+
+  // Al abrir: permiso para leer los archivos de la cola guardada y se quitan los que ya no existen.
+  useEffect(() => {
+    const saved = queueRef.current.items;
+    if (saved.length === 0) return;
+    readTracks([...new Set(saved.map((i) => i.track.path))])
+      .then((found) => {
+        const exists = new Set(found.map((t) => t.path));
+        setQueue((q) => q.items.filter((i) => !exists.has(i.track.path)).reduce((s, i) => remove(s, i.uid), q));
+      })
+      .catch(() => {})
+      .finally(() => setReady(true));
+  }, []);
+
+  const start = useCallback(() => {
+    wantPlay.current = true;
+    audio.play().catch(() => {});
+  }, [audio]);
+
+  // Cambio de canción: se carga su archivo.
+  useEffect(() => {
+    if (!ready) return;
+    fallbackTried.current = false;
+    setError(null);
+    setConverting(false);
+    if (!current) {
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+      setTime(0);
+      setDuration(0);
+      return;
+    }
+    audio.src = audioSrc(current.path);
+    setTime(0);
+    setDuration(current.duration ?? 0);
+    if (restorePosition.current > 0) {
+      audio.currentTime = restorePosition.current;
+      setTime(restorePosition.current);
+      restorePosition.current = 0;
+    }
+    if (wantPlay.current) audio.play().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item?.uid, ready]);
+
+  const goNext = useCallback(
+    (auto: boolean) => {
+      const before = queueRef.current;
+      const { state, ended } = advance(before, auto);
+      if (ended) {
+        // Fin de la cola: se para y se deja lista la primera para volver a empezar.
+        wantPlay.current = false;
+        audio.pause();
+        if (before.items.length > 0) setQueue({ ...before, index: 0 });
+        if (before.index === 0) audio.currentTime = 0;
+        return;
+      }
+      wantPlay.current = true;
+      if (state.items[state.index]?.uid === before.items[before.index]?.uid) {
+        // Repetir una (o una cola de una sola canción): mismo archivo, desde el principio.
+        audio.currentTime = 0;
+        audio.play().catch(() => {});
+      }
+      setQueue(state);
+    },
+    [audio],
+  );
+
+  // Eventos del <audio>.
+  useEffect(() => {
+    const onPlay = () => setPlaying(true);
+    const onPause = () => setPlaying(false);
+    const onTime = () => {
+      setTime(audio.currentTime);
+      const now = Date.now();
+      if (now - lastSaved.current > 5000) {
+        lastSaved.current = now;
+        localStorage.setItem(POSITION_KEY, String(Math.floor(audio.currentTime)));
+      }
+    };
+    const onDuration = () => {
+      if (Number.isFinite(audio.duration)) setDuration(audio.duration);
+    };
+    const onEnded = () => goNext(true);
+    const onError = () => {
+      const q = queueRef.current;
+      const track = q.items[q.index]?.track;
+      if (!track || !audio.getAttribute("src")) return;
+      if (fallbackTried.current) {
+        setConverting(false);
+        setError(`No se puede reproducir «${track.title}».`);
+        if (wantPlay.current && q.items.length > 1) setTimeout(() => goNext(false), 1500);
+        return;
+      }
+      // El sistema no sabe leer este formato (p. ej. ALAC en Windows): se convierte a AAC.
+      fallbackTried.current = true;
+      setConverting(true);
+      const uid = q.items[q.index].uid;
+      const at = audio.currentTime;
+      fallbackFile(track.path)
+        .then((path) => {
+          const now = queueRef.current;
+          if (now.items[now.index]?.uid !== uid) return;
+          setConverting(false);
+          audio.src = audioSrc(path);
+          if (at > 0) audio.currentTime = at;
+          if (wantPlay.current) audio.play().catch(() => {});
+        })
+        .catch((err) => {
+          setConverting(false);
+          setError(String(err));
+        });
+    };
+    audio.addEventListener("play", onPlay);
+    audio.addEventListener("pause", onPause);
+    audio.addEventListener("timeupdate", onTime);
+    audio.addEventListener("durationchange", onDuration);
+    audio.addEventListener("ended", onEnded);
+    audio.addEventListener("error", onError);
+    return () => {
+      audio.removeEventListener("play", onPlay);
+      audio.removeEventListener("pause", onPause);
+      audio.removeEventListener("timeupdate", onTime);
+      audio.removeEventListener("durationchange", onDuration);
+      audio.removeEventListener("ended", onEnded);
+      audio.removeEventListener("error", onError);
+    };
+  }, [audio, goNext]);
+
+  const toggle = useCallback(() => {
+    if (!queueRef.current.items[queueRef.current.index]) return;
+    if (audio.paused) start();
+    else {
+      wantPlay.current = false;
+      audio.pause();
+      localStorage.setItem(POSITION_KEY, String(Math.floor(audio.currentTime)));
+    }
+  }, [audio, start]);
+
+  const prev = useCallback(() => {
+    if (audio.currentTime > RESTART_AFTER) {
+      audio.currentTime = 0;
+      return;
+    }
+    const q = queueRef.current;
+    const state = back(q);
+    if (state === q) audio.currentTime = 0;
+    else {
+      wantPlay.current = !audio.paused || wantPlay.current;
+      setQueue(state);
+    }
+  }, [audio]);
+
+  const seek = useCallback(
+    (t: number) => {
+      audio.currentTime = t;
+      setTime(t);
+    },
+    [audio],
+  );
+
+  // Teclado: espacio para pausar (si no se está escribiendo). Las teclas multimedia, con Media Session.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || e.repeat || isTyping(e.target)) return;
+      if (!queueRef.current.items.length) return;
+      e.preventDefault();
+      toggle();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toggle]);
+
+  useEffect(() => {
+    const ms = navigator.mediaSession;
+    if (!ms) return;
+    const handlers: [MediaSessionAction, MediaSessionActionHandler][] = [
+      ["play", () => start()],
+      ["pause", () => toggle()],
+      ["previoustrack", () => prev()],
+      ["nexttrack", () => goNext(false)],
+      ["seekto", (d) => d.seekTime != null && seek(d.seekTime)],
+    ];
+    for (const [action, handler] of handlers) {
+      try {
+        ms.setActionHandler(action, handler);
+      } catch {
+        // Acción no soportada por este WebView.
+      }
+    }
+  }, [start, toggle, prev, goNext, seek]);
+
+  useEffect(() => {
+    const ms = navigator.mediaSession;
+    if (!ms || typeof MediaMetadata === "undefined") return;
+    ms.metadata = current
+      ? new MediaMetadata({
+          title: current.title,
+          artist: trackArtist(current),
+          album: current.album ?? "",
+          artwork: [{ src: coverSrc(current.path) }],
+        })
+      : null;
+  }, [current]);
+
+  /** Acciones que cambian la cola y empiezan a sonar. */
+  const playNow = (fn: (q: QueueState) => QueueState) => {
+    const next = fn(queueRef.current);
+    if (next === queueRef.current) return;
+    wantPlay.current = true;
+    if (next.items[next.index]?.uid === queueRef.current.items[queueRef.current.index]?.uid) {
+      audio.currentTime = 0;
+      audio.play().catch(() => {});
+    }
+    setQueue(next);
+  };
+
+  return {
+    queue: queue.items,
+    index: queue.index,
+    current,
+    playing,
+    time,
+    duration,
+    volume,
+    muted,
+    converting,
+    error,
+    shuffle: queue.shuffle,
+    repeat: queue.repeat,
+    toggle,
+    prev,
+    next: () => goNext(false),
+    seek,
+    setVolume: (v: number) => {
+      setVolumeState(v);
+      setMuted(false);
+    },
+    toggleMute: () => setMuted((m) => !m),
+    toggleShuffle: () => setQueue((q) => setShuffle(q, !q.shuffle)),
+    cycleRepeat: () => setQueue((q) => ({ ...q, repeat: cycleRepeat(q.repeat) })),
+    /** Sustituye la cola. `shuffle` true = botón "Aleatorio". */
+    play: (tracks: Track[], startAt?: number, shuffle?: boolean) =>
+      playNow((q) => playTracks(q, tracks, startAt, shuffle)),
+    playNext: (tracks: Track[]) => {
+      const empty = queueRef.current.items.length === 0;
+      setQueue((q) => enqueue(q, tracks, true));
+      if (empty) wantPlay.current = true;
+    },
+    add: (tracks: Track[]) => {
+      const empty = queueRef.current.items.length === 0;
+      setQueue((q) => enqueue(q, tracks));
+      if (empty) wantPlay.current = true;
+    },
+    jump: (i: number) => playNow((q) => jump(q, i)),
+    remove: (uid: number) => setQueue((q) => remove(q, uid)),
+    move: (from: number, to: number) => setQueue((q) => move(q, from, to)),
+    clear: () => setQueue(clear),
+    /** Reproduce archivos sueltos (historial, descargas terminadas). */
+    playFiles: async (paths: string[]) => {
+      const tracks = await readTracks(paths);
+      if (tracks.length === 0) throw new Error("No encuentro el archivo. Puede que lo hayas movido o borrado.");
+      playNow((q) => playTracks(q, tracks, 0, false));
+    },
+  };
+}

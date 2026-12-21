@@ -1,5 +1,6 @@
 mod cover;
 mod download;
+mod library;
 mod matcher;
 mod musicbrainz;
 mod resolve;
@@ -16,6 +17,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .register_asynchronous_uri_scheme_protocol("cover", library::cover_protocol)
         .manage(download::Downloads::default())
         .invoke_handler(tauri::generate_handler![
             download::default_output_dir,
@@ -27,6 +29,9 @@ pub fn run() {
             matcher::match_track,
             updater::ytdlp_version,
             updater::update_ytdlp,
+            library::library_scan,
+            library::library_tracks,
+            library::player_fallback,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

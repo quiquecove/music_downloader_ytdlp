@@ -1,4 +1,4 @@
-import { Download, formatBytes, formatEta, formatShort, isActive } from "../downloads";
+import { Download, formatBytes, formatEta, formatShort, isActive, isVideo } from "../downloads";
 import { Thumb } from "./Thumb";
 
 const STATUS_LABEL: Record<Download["status"], string> = {
@@ -16,9 +16,10 @@ interface Props {
   onCancel: (d: Download) => void;
   onRetry: (d: Download) => void;
   onReveal: (path: string) => void;
+  onPlay: (path: string) => void;
 }
 
-export function QueueList({ downloads, onCancel, onRetry, onReveal }: Props) {
+export function QueueList({ downloads, onCancel, onRetry, onReveal, onPlay }: Props) {
   return (
     <section className="list">
       {downloads.length === 0 && (
@@ -52,6 +53,11 @@ export function QueueList({ downloads, onCancel, onRetry, onReveal }: Props) {
             {(d.status === "error" || d.status === "cancelled") && (
               <button className="secondary" onClick={() => onRetry(d)}>
                 Reintentar
+              </button>
+            )}
+            {d.status === "done" && d.path && !isVideo(d.format) && (
+              <button className="secondary" onClick={() => onPlay(d.path!)}>
+                Escuchar
               </button>
             )}
             {d.status === "done" && d.path && (

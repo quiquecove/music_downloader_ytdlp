@@ -90,6 +90,7 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 - **Cookies del navegador**: para contenido que pide sesión, como YouTube Music Premium.
 - **Historial**: buscador de lo descargado y aviso si vuelves a bajar algo.
 - **Cola persistente**: si cierras la app a medias, la cola se retoma al abrirla.
+- **Reproductor**: pestaña «Biblioteca» con la carpeta de música por discos (etiquetas), playlists/carpetas o canciones, con buscador. Reproduce un disco o una playlist, en orden o en aleatorio, o «Aleatorio de todo» con la carpeta entera. Cola de reproducción editable («Reproduciendo»): arrastrar para reordenar, quitar, «a continuación» o «al final», repetir una o todas, y se recuerda al cerrar. Espacio pausa; las teclas multimedia del teclado y el centro de control del sistema también funcionan. Si el sistema no sabe reproducir un formato (ALAC en Windows, Opus en un macOS antiguo), se convierte a AAC en la caché la primera vez. Las descargas terminadas y el historial tienen botón «Escuchar».
 - **Actualizar yt-dlp** desde el pie de la ventana, sin reinstalar la app.
 
 ## Actualizaciones automáticas
@@ -116,6 +117,9 @@ src/                   Frontend React
   history.ts           Historial y detección de duplicados
   settings.ts          Preferencias que se recuerdan entre sesiones
   streaming.ts         Playlists de Spotify/Tidal: tipos y llamadas al backend
+  library.ts           Biblioteca: tipos, agrupar por disco/carpeta y llamadas al backend
+  player.ts            Cola de reproducción (aleatorio, repetir, reordenar), sin efectos
+  usePlayer.ts         Hook del reproductor: <audio>, teclado y Media Session
 src-tauri/src/
   download.rs          Lanza yt-dlp, parsea su progreso y lo envía por un Channel
   resolve.rs           Detecta si una URL es canción o playlist (yt-dlp --flat-playlist -J)
@@ -123,6 +127,7 @@ src-tauri/src/
   matcher.rs           Busca cada canción de Spotify/Tidal en YouTube Music y valora las candidatas
   cover.rs             Pone la carátula original con ffmpeg, sin recodificar
   updater.rs           Actualiza yt-dlp en la carpeta de datos de la app
+  library.rs           Lee la biblioteca (lofty), sirve portadas (cover://) y convierte lo que el WebView no reproduce
 scripts/
   fetch-sidecars.mjs   Descarga los binarios por plataforma
 ```

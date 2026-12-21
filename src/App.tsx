@@ -59,7 +59,19 @@ import { HistoryList } from "./components/HistoryList";
 import { InfoView } from "./components/InfoView";
 import { PreviewCard } from "./components/PreviewCard";
 import { QueueList } from "./components/QueueList";
+import { LibraryView } from "./components/LibraryView";
+import { PlayQueue } from "./components/PlayQueue";
+import { PlayerBar } from "./components/PlayerBar";
+import { usePlayer } from "./usePlayer";
 import "./App.css";
+
+const TABS: { value: View; label: string }[] = [
+  { value: "queue", label: "Descargas" },
+  { value: "library", label: "Biblioteca" },
+  { value: "playing", label: "Reproduciendo" },
+  { value: "history", label: "Historial" },
+  { value: "info", label: "Información" },
+];
 
 const THEMES: { value: Theme; label: string }[] = [
   { value: "system", label: "Sistema" },
@@ -72,6 +84,9 @@ const RESOLVE_PARALLEL = 3;
 /** Canciones de Spotify/Tidal que se buscan a la vez en YouTube Music. */
 const MATCH_PARALLEL = 3;
 const LAST_CLIPBOARD_KEY = "lastClipboardLinks";
+const LIBRARY_DIR_KEY = "libraryDir";
+
+type View = "queue" | "library" | "playing" | "history" | "info";
 
 const saved = loadSettings();
 const restoredQueue = loadQueue();
@@ -110,7 +125,13 @@ function App() {
   const [clipboardOffer, setClipboardOffer] = useState<string[] | null>(null);
   const [dragging, setDragging] = useState(false);
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
-  const [view, setView] = useState<"queue" | "history" | "info">("queue");
+  const [view, setView] = useState<View>("queue");
+  /** Pestaña a la que vuelve el botón de la cola del reproductor. */
+  const [lastView, setLastView] = useState<View>("library");
+  const [libraryDir, setLibraryDir] = useState(() => localStorage.getItem(LIBRARY_DIR_KEY) ?? "");
+  const [libraryVersion, setLibraryVersion] = useState(0);
+  const libraryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const player = usePlayer();
   const nextId = useRef(Math.max(0, ...restoredQueue.map((d) => d.id)) + 1);
   const batch = useRef({ done: 0, failed: 0 });
   const started = useRef(new Set<number>());
@@ -139,6 +160,10 @@ function App() {
     [format, outputDir, cookies, concurrency, watchClipboard, organize, preferOfficial, musicbrainz, credentials],
   );
   useEffect(() => saveQueue(downloads), [downloads]);
+  useEffect(() => {
+    if (libraryDir) localStorage.setItem(LIBRARY_DIR_KEY, libraryDir);
+    else localStorage.removeItem(LIBRARY_DIR_KEY);
+  }, [libraryDir]);
 
   useEffect(() => {
     if (!outputDir) {
@@ -258,6 +283,9 @@ function App() {
         if (ev.event === "finished") {
           batch.current.done++;
           remember(d, ev.data.path);
+          // La biblioteca se vuelve a leer cuando acaba una tanda (no con cada canción).
+          clearTimeout(libraryTimer.current);
+          libraryTimer.current = setTimeout(() => setLibraryVersion((v) => v + 1), 2000);
         }
         if (ev.event === "failed") batch.current.failed++;
       }).catch((err) => update(d.id, (cur) => ({ ...cur, status: "error", error: String(err) })));
@@ -278,7 +306,7 @@ function App() {
       });
       return [...list, ...fresh];
     });
-    setView("queue");
+    showView("queue");
   }
 
   async function chooseFolder() {
@@ -528,6 +556,24 @@ function App() {
     ]);
   }
 
+  async function chooseLibraryFolder() {
+    const dir = await open({ directory: true, defaultPath: libraryDir || outputDir || undefined });
+    if (typeof dir === "string") setLibraryDir(dir === outputDir ? "" : dir);
+  }
+
+  async function playFile(path: string) {
+    try {
+      await player.playFiles([path]);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  function showView(v: View) {
+    if (v !== "playing") setLastView(v);
+    setView(v);
+  }
+
   async function reveal(path: string) {
     try {
       await revealItemInDir(path);
@@ -554,7 +600,7 @@ function App() {
 
   return (
     <main
-      className="app"
+      className={`app ${player.current ? "with-player" : ""}`}
       onDragOver={onDragOver}
       onDragLeave={(e) => {
         if (e.currentTarget === e.target) setDragging(false);
@@ -738,38 +784,45 @@ function App() {
 
         <section className="col col-output">
           <nav className="tabs" role="tablist">
-            <button
-              role="tab"
-              aria-selected={view === "queue"}
-              className={view === "queue" ? "selected" : ""}
-              onClick={() => setView("queue")}
-            >
-              Cola{downloads.length > 0 && ` (${downloads.length})`}
-            </button>
-            <button
-              role="tab"
-              aria-selected={view === "history"}
-              className={view === "history" ? "selected" : ""}
-              onClick={() => setView("history")}
-            >
-              Historial{history.length > 0 && ` (${history.length})`}
-            </button>
-            <button
-              role="tab"
-              aria-selected={view === "info"}
-              className={view === "info" ? "selected" : ""}
-              onClick={() => setView("info")}
-            >
-              Información
-            </button>
+            {TABS.map((t) => (
+              <button
+                key={t.value}
+                role="tab"
+                aria-selected={view === t.value}
+                className={view === t.value ? "selected" : ""}
+                onClick={() => showView(t.value)}
+              >
+                {t.label}
+                {t.value === "queue" && downloads.length > 0 && ` (${downloads.length})`}
+                {t.value === "playing" && player.queue.length > 0 && ` (${player.queue.length})`}
+                {t.value === "history" && history.length > 0 && ` (${history.length})`}
+              </button>
+            ))}
           </nav>
+
+          {view === "library" && (
+            <LibraryView
+              dir={libraryDir || outputDir}
+              version={libraryVersion}
+              player={player}
+              onChooseFolder={chooseLibraryFolder}
+            />
+          )}
+
+          {view === "playing" && <PlayQueue player={player} />}
 
           {view === "info" && (
             <InfoView ytdlpVersion={ytdlp?.version ?? null} credentials={credentials} onCredentials={setCredentials} />
           )}
 
           {view === "history" && (
-            <HistoryList history={history} onReveal={reveal} onRedownload={redownload} onClear={clearHistory} />
+            <HistoryList
+              history={history}
+              onReveal={reveal}
+              onRedownload={redownload}
+              onClear={clearHistory}
+              onPlay={playFile}
+            />
           )}
 
           {view === "queue" && downloads.length > 0 && (
@@ -812,7 +865,9 @@ function App() {
             </div>
           )}
 
-          {view === "queue" && <QueueList downloads={downloads} onCancel={cancel} onRetry={retry} onReveal={reveal} />}
+          {view === "queue" && (
+            <QueueList downloads={downloads} onCancel={cancel} onRetry={retry} onReveal={reveal} onPlay={playFile} />
+          )}
         </section>
       </div>
 
@@ -839,6 +894,12 @@ function App() {
           Detectar enlaces copiados
         </label>
       </footer>
+
+      <PlayerBar
+        player={player}
+        queueOpen={view === "playing"}
+        onToggleQueue={() => setView(view === "playing" ? lastView : "playing")}
+      />
     </main>
   );
 }

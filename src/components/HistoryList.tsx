@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { formatShort } from "../downloads";
+import { formatShort, isVideo } from "../downloads";
 import { HistoryEntry, formatDate } from "../history";
 import { Thumb } from "./Thumb";
 
@@ -7,10 +7,11 @@ interface Props {
   history: HistoryEntry[];
   onReveal: (path: string) => void;
   onRedownload: (h: HistoryEntry) => void;
+  onPlay: (path: string) => void;
   onClear: () => void;
 }
 
-export function HistoryList({ history, onReveal, onRedownload, onClear }: Props) {
+export function HistoryList({ history, onReveal, onRedownload, onClear, onPlay }: Props) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const shown = q ? history.filter((h) => h.title.toLowerCase().includes(q)) : history;
@@ -46,6 +47,11 @@ export function HistoryList({ history, onReveal, onRedownload, onClear }: Props)
                 {formatDate(h.date)} · {formatShort(h.format)}
               </span>
             </div>
+            {!isVideo(h.format) && (
+              <button className="secondary" onClick={() => onPlay(h.path)}>
+                Escuchar
+              </button>
+            )}
             <button className="secondary" onClick={() => onReveal(h.path)}>
               Mostrar
             </button>
