@@ -39,6 +39,12 @@ export interface PreviewGroup {
   folder: string | null;
   album: boolean;
   items: PreviewItem[];
+  /** Enlace del que salió. */
+  url?: string;
+  /** Guardarla en «Playlists» al confirmar, para bajar después solo lo nuevo. */
+  follow?: boolean;
+  /** Ya estaba guardada. */
+  saved?: boolean;
   /** La lista viene de Spotify o Tidal. */
   service?: Service;
   /** Aviso del servicio (p. ej. que solo se han leído las 100 primeras). */
@@ -232,6 +238,11 @@ export function losslessFromLossy(p: Preview): SourceAudio | null {
 }
 
 export const checkedCount = (p: Preview) => p.groups.reduce((n, g) => n + g.items.filter((i) => i.checked).length, 0);
+
+/** Decide si la playlist se guarda para sincronizarla. */
+export function setFollow(p: Preview, groupKey: string, follow: boolean): Preview {
+  return { ...p, groups: p.groups.map((g) => (g.key === groupKey ? { ...g, follow } : g)) };
+}
 
 /** Marca o desmarca canciones. Sin `index` afecta a todo el grupo. */
 export function setChecked(p: Preview, groupKey: string, checked: boolean, index?: number): Preview {

@@ -8,6 +8,7 @@ import {
   checkedCount,
   losslessFromLossy,
   setChecked,
+  setFollow,
   setStreamingMatch,
   toggleOfficial,
   updateItem,
@@ -25,6 +26,7 @@ interface Props {
 /** Vista previa antes de descargar: portada, duración y una casilla por canción. */
 export function PreviewCard({ preview, onChange, onConfirm, onDiscard }: Props) {
   const total = checkedCount(preview);
+  const saving = preview.groups.some((g) => g.follow && !g.saved);
   const lossy = losslessFromLossy(preview);
   const formatLabel = FORMATS.find((f) => f.value === preview.format)?.label;
 
@@ -37,6 +39,7 @@ export function PreviewCard({ preview, onChange, onConfirm, onDiscard }: Props) 
           organize={preview.organize}
           onToggle={(checked, i) => onChange(setChecked(preview, g.key, checked, i))}
           onOfficial={(i) => onChange(updateItem(preview, g.key, i, toggleOfficial))}
+          onFollow={(f) => onChange(setFollow(preview, g.key, f))}
           onMatch={(i, m) => onChange(updateItem(preview, g.key, i, (it) => setStreamingMatch(it, m)))}
         />
       ))}
@@ -62,8 +65,10 @@ export function PreviewCard({ preview, onChange, onConfirm, onDiscard }: Props) 
         <button type="button" className="secondary" onClick={onDiscard}>
           Descartar
         </button>
-        <button type="button" onClick={onConfirm} disabled={total === 0}>
-          Añadir {total} {total === 1 ? "canción" : "canciones"}
+        <button type="button" onClick={onConfirm} disabled={total === 0 && !saving}>
+          {total === 0 && saving
+            ? "Guardar playlist"
+            : `Añadir ${total} ${total === 1 ? "canción" : "canciones"}${saving ? " y guardar" : ""}`}
         </button>
       </div>
     </div>
@@ -75,10 +80,23 @@ interface GroupProps {
   organize: boolean;
   onToggle: (checked: boolean, index?: number) => void;
   onOfficial: (index: number) => void;
+  onFollow: (follow: boolean) => void;
   onMatch: (index: number, match: StreamingMatch) => void;
 }
 
-function Group({ group, organize, onToggle, onOfficial, onMatch }: GroupProps) {
+/** Guardar la playlist para bajar más adelante solo las canciones nuevas. */
+function Follow({ group, onFollow }: { group: PreviewGroup; onFollow: (follow: boolean) => void }) {
+  if (group.kind !== "playlist" || !group.url) return null;
+  if (group.saved) return <p className="hint">Guardada en «Playlists».</p>;
+  return (
+    <label className="inline check follow">
+      <input type="checkbox" checked={!!group.follow} onChange={(e) => onFollow(e.currentTarget.checked)} />
+      Guardar la playlist y bajar después solo las canciones nuevas
+    </label>
+  );
+}
+
+function Group({ group, organize, onToggle, onOfficial, onFollow, onMatch }: GroupProps) {
   const checked = group.items.filter((i) => i.checked).length;
   const downloaded = group.items.filter((i) => i.downloaded).length;
   const duration = group.items.reduce((s, i) => s + (i.duration ?? 0), 0);
@@ -117,6 +135,7 @@ function Group({ group, organize, onToggle, onOfficial, onMatch }: GroupProps) {
             </div>
           )}
         </div>
+        <Follow group={group} onFollow={onFollow} />
         {group.note && <p className="hint notice">{group.note}</p>}
         <ul className="preview-list streaming-list">
           {group.items.map((item, i) => (
@@ -190,6 +209,7 @@ function Group({ group, organize, onToggle, onOfficial, onMatch }: GroupProps) {
           </button>
         </div>
       </div>
+      <Follow group={group} onFollow={onFollow} />
       <ul className="preview-list">
         {group.items.map((item, i) => (
           <li key={`${item.url}|${i}`}>
