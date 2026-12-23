@@ -64,6 +64,7 @@ import { PlayQueue } from "./components/PlayQueue";
 import { PlayerBar } from "./components/PlayerBar";
 import { FullPlayer } from "./components/FullPlayer";
 import { usePlayer } from "./usePlayer";
+import { useMiniPlayer } from "./miniPlayer";
 import "./App.css";
 
 const TABS: { value: View; label: string }[] = [
@@ -133,6 +134,7 @@ function App() {
   const [libraryVersion, setLibraryVersion] = useState(0);
   const libraryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const player = usePlayer();
+  const mini = useMiniPlayer(player);
   const [fullPlayer, setFullPlayer] = useState(false);
   const closeFullPlayer = useCallback(() => setFullPlayer(false), []);
   const nextId = useRef(Math.max(0, ...restoredQueue.map((d) => d.id)) + 1);
@@ -602,8 +604,12 @@ function App() {
   const lines = url.split("\n").length;
 
   return (
+    // La barra del reproductor va debajo de la zona con scroll, no encima: nunca tapa nada.
+    // (main no se reindenta para no mover todo el archivo).
+    <div className="shell">
+    <div className="scroll">
     <main
-      className={`app ${player.current ? "with-player" : ""}`}
+      className="app"
       onDragOver={onDragOver}
       onDragLeave={(e) => {
         if (e.currentTarget === e.target) setDragging(false);
@@ -898,14 +904,19 @@ function App() {
         </label>
       </footer>
 
+    </main>
+    </div>
+
       <PlayerBar
         player={player}
         queueOpen={view === "playing"}
         onToggleQueue={() => setView(view === "playing" ? lastView : "playing")}
         onFullScreen={() => setFullPlayer(true)}
+        miniOpen={mini.open}
+        onToggleMini={mini.toggle}
       />
       {fullPlayer && <FullPlayer player={player} onClose={closeFullPlayer} />}
-    </main>
+    </div>
   );
 }
 

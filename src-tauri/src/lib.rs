@@ -7,6 +7,8 @@ mod resolve;
 mod streaming;
 mod updater;
 
+use tauri::Manager;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -18,6 +20,15 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .register_asynchronous_uri_scheme_protocol("cover", library::cover_protocol)
+        // El mini reproductor no tiene sentido sin la ventana principal (es la que suena):
+        // si se cierra la principal, se cierra también y la app termina.
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(mini) = window.app_handle().get_webview_window("mini") {
+                    let _ = mini.close();
+                }
+            }
+        })
         .manage(download::Downloads::default())
         .invoke_handler(tauri::generate_handler![
             download::default_output_dir,
