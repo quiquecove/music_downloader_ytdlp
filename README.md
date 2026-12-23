@@ -84,6 +84,7 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 - **Carpetas Artista/Álbum**: opción para guardar como `Artista/Álbum/NN - Canción`.
 - **Versión oficial**: al pegar un vídeo de YouTube busca su versión de YouTube Music ("- Topic") y te la ofrece.
 - **Playlists de Spotify y Tidal**: pega el enlace de una playlist, álbum o canción. La app lee la lista (título, artistas, álbum, carátula), busca cada canción en YouTube Music comparando título, artista y duración, y te enseña la coincidencia antes de descargar; las dudosas salen desmarcadas y puedes elegir otra o pegar un enlace de YouTube. El archivo lleva los metadatos y la carátula del original (la carátula en MP3, FLAC y ALAC/M4A). El audio es el de YouTube, no el de Spotify o Tidal. Spotify funciona sin claves con listas públicas (hasta 100 canciones, sin álbum); con un client ID/secret propio (Información › Playlists de Spotify y Tidal) lee listas enteras. Tidal necesita un client ID/secret gratuito de developer.tidal.com. Las playlists editoriales de Spotify y las privadas no se pueden leer.
+- **Playlists guardadas**: marca «Guardar la playlist» en la vista previa, o pega el enlace en la pestaña «Playlists». Al sincronizar se bajan solo las canciones añadidas desde la última vez, en la misma carpeta y siguiendo la numeración. Se puede hacer sola al abrir la app (activado al guardarla; se quita en cada playlist). No vuelve a bajar lo que ya tienes, lo que desmarcaste ni lo que has borrado del disco; lo que quites de Descargas sin haber terminado se vuelve a intentar. En Spotify y Tidal se bajan solas las canciones con coincidencia segura y el resto queda en «Revisar».
 - **MusicBrainz**: completa álbum, fecha, artista del álbum y número de pista si encuentra la canción con seguridad.
 - **Calidad de origen**: la vista previa muestra el códec y el bitrate reales y avisa si conviertes audio con pérdida a FLAC/ALAC/WAV.
 - **Vista previa**: playlists y lotes de enlaces muestran portada, artista y duración con una casilla por canción. Lo que ya tienes descargado aparece desmarcado.
@@ -118,6 +119,7 @@ src/                   Frontend React
   failures.ts          Motivo legible de los errores y agrupación por playlist
   alternatives.ts      Otra versión en YouTube Music para una pista que ya no existe
   history.ts           Historial y detección de duplicados
+  playlists.ts         Playlists guardadas: qué canciones son nuevas y cuáles ya se han visto
   settings.ts          Preferencias que se recuerdan entre sesiones
   streaming.ts         Playlists de Spotify/Tidal: tipos y llamadas al backend
   library.ts           Biblioteca: tipos, agrupar por disco/carpeta y llamadas al backend

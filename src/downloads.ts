@@ -114,6 +114,8 @@ export interface Download {
   cover?: string | null;
   /** Audio de origen, p. ej. "Opus 160 kbps". */
   source?: string | null;
+  /** Playlist guardada de la que viene y clave de la canción en ella (ver playlists.ts). */
+  sync?: { playlist: string; key: string } | null;
   status: DownloadStatus;
   percent: number | null;
   speed: number | null;
@@ -210,6 +212,7 @@ export function newDownload(
         | "song"
         | "tags"
         | "cover"
+        | "sync"
       >
     >,
 ): Download {

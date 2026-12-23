@@ -781,6 +781,46 @@ button.link {
   border-top: none;
 }
 
+.saved-playlist {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.saved-playlist .item-head button {
+  flex-shrink: 0;
+}
+
+.saved-options,
+.saved-review {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.saved-options label.check {
+  margin: 0;
+}
+
+.saved-options label.check,
+.saved-review .meta {
+  flex: 1;
+  min-width: 200px;
+}
+
+.saved-options select,
+.saved-options button,
+.saved-review button {
+  padding: 4px 10px;
+  font-size: 0.85rem;
+}
+
+label.follow {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
 .nowrap {
   white-space: nowrap;
 }
