@@ -13,10 +13,11 @@ interface Props {
   onFullScreen: () => void;
   miniOpen: boolean;
   onToggleMini: () => void;
+  onSettings: () => void;
 }
 
 /** Barra fija abajo: canción actual, controles, progreso y volumen. */
-export function PlayerBar({ player: p, queueOpen, onToggleQueue, onFullScreen, miniOpen, onToggleMini }: Props) {
+export function PlayerBar({ player: p, queueOpen, onToggleQueue, onFullScreen, miniOpen, onToggleMini, onSettings }: Props) {
   const t = p.current;
   if (!t) return null;
   const max = p.duration || t.duration || 0;
@@ -117,6 +118,9 @@ export function PlayerBar({ player: p, queueOpen, onToggleQueue, onFullScreen, m
           onClick={onToggleQueue}
         >
           <Icon name="queue" size={20} />
+        </button>
+        <button type="button" className="icon-btn" title="Ajustes de reproducción" onClick={onSettings}>
+          <Icon name="settings" size={18} />
         </button>
         <button
           type="button"

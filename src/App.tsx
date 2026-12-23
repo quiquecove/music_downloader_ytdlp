@@ -64,6 +64,7 @@ import { PlayQueue } from "./components/PlayQueue";
 import { PlayerBar } from "./components/PlayerBar";
 import { FullPlayer } from "./components/FullPlayer";
 import { usePlayer } from "./usePlayer";
+import { scanLibrary } from "./library";
 import { useMiniPlayer } from "./miniPlayer";
 import "./App.css";
 
@@ -135,6 +136,7 @@ function App() {
   const libraryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const player = usePlayer();
   const mini = useMiniPlayer(player);
+  const [playbackSettings, setPlaybackSettings] = useState(false);
   const [fullPlayer, setFullPlayer] = useState(false);
   const closeFullPlayer = useCallback(() => setFullPlayer(false), []);
   const nextId = useRef(Math.max(0, ...restoredQueue.map((d) => d.id)) + 1);
@@ -165,6 +167,13 @@ function App() {
     [format, outputDir, cookies, concurrency, watchClipboard, organize, preferOfficial, musicbrainz, credentials],
   );
   useEffect(() => saveQueue(downloads), [downloads]);
+  // "Al acabar la cola, seguir con la biblioteca": de la misma carpeta que muestra la pestaña.
+  const setLibrarySource = player.setLibrarySource;
+  useEffect(() => {
+    const dir = libraryDir || outputDir;
+    setLibrarySource(dir ? () => scanLibrary(dir) : null);
+  }, [libraryDir, outputDir, setLibrarySource]);
+
   useEffect(() => {
     if (libraryDir) localStorage.setItem(LIBRARY_DIR_KEY, libraryDir);
     else localStorage.removeItem(LIBRARY_DIR_KEY);
@@ -818,7 +827,13 @@ function App() {
             />
           )}
 
-          {view === "playing" && <PlayQueue player={player} />}
+          {view === "playing" && (
+            <PlayQueue
+              player={player}
+              showSettings={playbackSettings}
+              onToggleSettings={() => setPlaybackSettings((v) => !v)}
+            />
+          )}
 
           {view === "info" && (
             <InfoView ytdlpVersion={ytdlp?.version ?? null} credentials={credentials} onCredentials={setCredentials} />
@@ -914,6 +929,10 @@ function App() {
         onFullScreen={() => setFullPlayer(true)}
         miniOpen={mini.open}
         onToggleMini={mini.toggle}
+        onSettings={() => {
+          setPlaybackSettings(view !== "playing" || !playbackSettings);
+          setView("playing");
+        }}
       />
       {fullPlayer && <FullPlayer player={player} onClose={closeFullPlayer} />}
     </div>

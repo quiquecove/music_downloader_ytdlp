@@ -1621,3 +1621,41 @@ button.inline-link {
   height: 100%;
   background: var(--accent);
 }
+
+/* --- Ajustes de reproducción -------------------------------------------------------------- */
+
+.playback-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.playback-settings h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+
+.playback-settings label.check {
+  margin-top: 0;
+  font-size: 0.95rem;
+}
+
+.playback-settings .hint {
+  margin: -4px 0 4px 24px;
+}
+
+.playback-settings label.inline {
+  color: inherit;
+  font-size: 0.95rem;
+  flex-wrap: wrap;
+}
+
+.playback-settings select {
+  padding: 4px 8px;
+  font-size: 0.9rem;
+}
+
+button.secondary.selected-btn {
+  border-color: var(--accent);
+  color: var(--accent);
+}

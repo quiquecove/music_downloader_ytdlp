@@ -1,6 +1,7 @@
 mod cover;
 mod download;
 mod library;
+mod loudness;
 mod matcher;
 mod musicbrainz;
 mod resolve;
@@ -30,6 +31,7 @@ pub fn run() {
             }
         })
         .manage(download::Downloads::default())
+        .manage(loudness::LoudnessCache::default())
         .invoke_handler(tauri::generate_handler![
             download::default_output_dir,
             download::start_download,
@@ -43,6 +45,7 @@ pub fn run() {
             library::library_scan,
             library::library_tracks,
             library::player_fallback,
+            loudness::track_loudness,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

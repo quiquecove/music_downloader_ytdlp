@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { sendNotification } from "@tauri-apps/plugin-notification";
 import { Track, audioSrc, coverSrc, fallbackFile, readTracks, trackArtist } from "./library";
+import { PlayerSettings, gainFor, loadSettings, saveSettings, trackLoudness } from "./playerSettings";
 import {
   QueueState,
   advance,
@@ -14,12 +16,18 @@ import {
   remove,
   saveQueue,
   setShuffle,
+  shuffled,
 } from "./player";
 
 const POSITION_KEY = "playerPosition";
 const VOLUME_KEY = "playerVolume";
 /** "Anterior" reinicia la canción si ya lleva este tiempo sonando. */
 const RESTART_AFTER = 3;
+/** Duración de los fundidos (ms). */
+const FADE_OUT = 220;
+const FADE_IN = 350;
+/** Cambio de volumen cuando llega la medida de una canción que ya suena. */
+const GAIN_RAMP = 900;
 
 function loadVolume() {
   const v = Number(localStorage.getItem(VOLUME_KEY));
@@ -61,11 +69,57 @@ export function usePlayer() {
 
   useEffect(() => saveQueue(queue), [queue]);
 
+  const [settings, setSettingsState] = useState<PlayerSettings>(loadSettings);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  /** Sonoridad medida de cada archivo (null = no se pudo medir). */
+  const [loudness, setLoudness] = useState<Record<string, number | null>>({});
+  const measuring = useRef(new Set<string>());
+  /** De dónde sacar canciones si la cola se acaba y está activado seguir con la biblioteca. */
+  const librarySource = useRef<(() => Promise<Track[]>) | null>(null);
+
+  // Volumen final = el del usuario × el que iguala la sonoridad × el del fundido.
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+  const gainNow = useRef(1);
+  const fadeNow = useRef(1);
+  const animations = useRef<Record<string, number>>({});
+  const applyVolume = useCallback(() => {
+    audio.volume = Math.min(1, Math.max(0, volumeRef.current * gainNow.current * fadeNow.current));
+  }, [audio]);
+
+  /** Lleva `which` hasta `to` en `ms` (fundidos y cambios de ganancia). */
+  const animate = useCallback(
+    (which: "gain" | "fade", to: number, ms: number) =>
+      new Promise<void>((resolve) => {
+        const ref = which === "gain" ? gainNow : fadeNow;
+        cancelAnimationFrame(animations.current[which]);
+        const from = ref.current;
+        const t0 = performance.now();
+        const step = (now: number) => {
+          const k = ms <= 0 ? 1 : Math.min(1, (now - t0) / ms);
+          ref.current = from + (to - from) * k;
+          applyVolume();
+          if (k < 1) animations.current[which] = requestAnimationFrame(step);
+          else resolve();
+        };
+        // requestAnimationFrame se para con la ventana oculta: el fundido no puede quedarse a medias.
+        if (document.hidden) {
+          ref.current = to;
+          applyVolume();
+          resolve();
+        } else animations.current[which] = requestAnimationFrame(step);
+      }),
+    [applyVolume],
+  );
+
   useEffect(() => {
-    audio.volume = volume;
+    applyVolume();
     audio.muted = muted;
     localStorage.setItem(VOLUME_KEY, String(volume));
-  }, [audio, volume, muted]);
+  }, [audio, volume, muted, applyVolume]);
+
+  useEffect(() => saveSettings(settings), [settings]);
 
   // Al abrir: permiso para leer los archivos de la cola guardada y se quitan los que ya no existen.
   useEffect(() => {
@@ -80,10 +134,66 @@ export function usePlayer() {
       .finally(() => setReady(true));
   }, []);
 
+  /** Empieza a sonar, con fundido de entrada si está activado. */
+  const playAudio = useCallback(() => {
+    if (settingsRef.current.fade && audio.paused) {
+      fadeNow.current = 0;
+      applyVolume();
+      audio.play().then(() => animate("fade", 1, FADE_IN), () => {});
+    } else {
+      if (fadeNow.current < 1) animate("fade", 1, FADE_IN);
+      audio.play().catch(() => {});
+    }
+  }, [audio, animate, applyVolume]);
+
   const start = useCallback(() => {
     wantPlay.current = true;
-    audio.play().catch(() => {});
-  }, [audio]);
+    playAudio();
+  }, [playAudio]);
+
+  // Igualar el volumen: se mide la canción actual y la siguiente (para que ya esté al llegar).
+  const nextPath = queue.items[queue.index + 1]?.track.path;
+  useEffect(() => {
+    if (!settings.normalize) return;
+    for (const path of [current?.path, nextPath]) {
+      if (!path || path in loudness || measuring.current.has(path)) continue;
+      measuring.current.add(path);
+      trackLoudness(path)
+        .then((lufs) => setLoudness((m) => ({ ...m, [path]: lufs })))
+        .catch(() => setLoudness((m) => ({ ...m, [path]: null })))
+        .finally(() => measuring.current.delete(path));
+    }
+  }, [settings.normalize, current?.path, nextPath, loudness]);
+
+  const targetGain = settings.normalize && current ? gainFor(loudness[current.path]) : 1;
+  const gainTrack = useRef<string | null>(null);
+  useEffect(() => {
+    // Canción nueva: su ganancia directamente. La misma (llega la medida o se cambia el ajuste): suave.
+    if (gainTrack.current !== (current?.path ?? null)) {
+      gainTrack.current = current?.path ?? null;
+      cancelAnimationFrame(animations.current.gain);
+      gainNow.current = targetGain;
+      applyVolume();
+    } else {
+      animate("gain", targetGain, GAIN_RAMP);
+    }
+  }, [targetGain, current?.path, animate, applyVolume]);
+
+  // Aviso del sistema con cada canción nueva (solo si la ventana no está delante).
+  const notified = useRef<number | null>(item?.uid ?? null);
+  useEffect(() => {
+    if (!item || item.uid === notified.current) return;
+    notified.current = item.uid;
+    if (!settingsRef.current.notify || !wantPlay.current || document.hasFocus()) return;
+    try {
+      sendNotification({
+        title: item.track.title,
+        body: [trackArtist(item.track), item.track.album].filter(Boolean).join(" · "),
+      });
+    } catch {
+      // Sin permiso de notificaciones: el aviso es opcional.
+    }
+  }, [item]);
 
   // Cambio de canción: se carga su archivo.
   useEffect(() => {
@@ -107,7 +217,7 @@ export function usePlayer() {
       setTime(restorePosition.current);
       restorePosition.current = 0;
     }
-    if (wantPlay.current) audio.play().catch(() => {});
+    if (wantPlay.current) playAudio();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item?.uid, ready]);
 
@@ -115,6 +225,21 @@ export function usePlayer() {
     (auto: boolean) => {
       const before = queueRef.current;
       const { state, ended } = advance(before, auto);
+      if (ended && auto && settingsRef.current.endOfQueue === "library" && librarySource.current) {
+        // Seguir con la biblioteca al azar: se añade a la cola (lo ya sonado se queda).
+        librarySource.current()
+          .then((tracks) => {
+            const pool = shuffled(tracks);
+            if (pool.length === 0) return;
+            wantPlay.current = true;
+            setQueue((q) => {
+              const s = enqueue(q, pool);
+              return { ...s, index: q.index + 1 };
+            });
+          })
+          .catch(() => {});
+        return;
+      }
       if (ended) {
         // Fin de la cola: se para y se deja lista la primera para volver a empezar.
         wantPlay.current = false;
@@ -127,11 +252,11 @@ export function usePlayer() {
       if (state.items[state.index]?.uid === before.items[before.index]?.uid) {
         // Repetir una (o una cola de una sola canción): mismo archivo, desde el principio.
         audio.currentTime = 0;
-        audio.play().catch(() => {});
+        playAudio();
       }
       setQueue(state);
     },
-    [audio],
+    [audio, playAudio],
   );
 
   // Eventos del <audio>.
@@ -172,7 +297,7 @@ export function usePlayer() {
           setConverting(false);
           audio.src = audioSrc(path);
           if (at > 0) audio.currentTime = at;
-          if (wantPlay.current) audio.play().catch(() => {});
+          if (wantPlay.current) playAudio();
         })
         .catch((err) => {
           setConverting(false);
@@ -197,13 +322,19 @@ export function usePlayer() {
 
   const toggle = useCallback(() => {
     if (!queueRef.current.items[queueRef.current.index]) return;
-    if (audio.paused) start();
+    // Durante el fundido de salida el audio aún suena pero ya se quiere en pausa: se reanuda.
+    if (audio.paused || !wantPlay.current) start();
     else {
       wantPlay.current = false;
-      audio.pause();
       localStorage.setItem(POSITION_KEY, String(Math.floor(audio.currentTime)));
+      if (settingsRef.current.fade) {
+        // Fundido de salida; si entretanto se ha vuelto a dar al play, no se pausa.
+        animate("fade", 0, FADE_OUT).then(() => {
+          if (!wantPlay.current) audio.pause();
+        });
+      } else audio.pause();
     }
-  }, [audio, start]);
+  }, [audio, start, animate]);
 
   const prev = useCallback(() => {
     if (audio.currentTime > RESTART_AFTER) {
@@ -278,7 +409,7 @@ export function usePlayer() {
     wantPlay.current = true;
     if (next.items[next.index]?.uid === queueRef.current.items[queueRef.current.index]?.uid) {
       audio.currentTime = 0;
-      audio.play().catch(() => {});
+      playAudio();
     }
     setQueue(next);
   };
@@ -324,6 +455,16 @@ export function usePlayer() {
     remove: (uid: number) => setQueue((q) => remove(q, uid)),
     move: (from: number, to: number) => setQueue((q) => move(q, from, to)),
     clear: () => setQueue(clear),
+    settings,
+    setSettings: (patch: Partial<PlayerSettings>) => setSettingsState((s) => ({ ...s, ...patch })),
+    /** Sonoridad de la canción actual (LUFS), si ya se ha medido. */
+    loudness: current ? loudness[current.path] : undefined,
+    /** Ganancia que se aplica ahora a la canción actual (1 = sin cambio). */
+    gain: targetGain,
+    /** Para "al acabar la cola, seguir con la biblioteca". */
+    setLibrarySource: (fn: (() => Promise<Track[]>) | null) => {
+      librarySource.current = fn;
+    },
     /** Reproduce archivos sueltos (historial, descargas terminadas). */
     playFiles: async (paths: string[]) => {
       const tracks = await readTracks(paths);
