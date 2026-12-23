@@ -165,7 +165,7 @@ function App() {
   const [libraryDir, setLibraryDir] = useState(() => localStorage.getItem(LIBRARY_DIR_KEY) ?? "");
   const [libraryVersion, setLibraryVersion] = useState(0);
   const libraryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const { alternatives, search, choose, forget } = useAlternatives(cookies);
+  const { alternatives, search: searchAlternatives, choose, forget } = useAlternatives(cookies);
   const player = usePlayer();
   const mini = useMiniPlayer(player);
   const [playbackSettings, setPlaybackSettings] = useState(false);
@@ -414,6 +414,7 @@ function App() {
         thumbnail: song.thumbnail,
         organize,
         lookup: musicbrainz && !isVideo(format) ? lookupQuery(song) : null,
+        song: lookupQuery(song),
         format,
         outputDir,
         cookies,
@@ -1185,7 +1186,7 @@ function App() {
               onRemove={removeFailed}
               onReveal={reveal}
               onPlay={playFile}
-              alternatives={{ alternatives, onSearch: search, onChoose: choose, onReplace: replaceFailed }}
+              alternatives={{ alternatives, onSearch: searchAlternatives, onChoose: choose, onReplace: replaceFailed }}
             />
           )}
         </section>
