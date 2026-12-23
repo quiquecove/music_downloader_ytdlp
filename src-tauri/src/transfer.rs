@@ -927,15 +927,14 @@ mod tests {
         }
     }
 
-    /// El ffmpeg que viaja con la app (cargo lo deja junto a la carpeta `deps` de los tests).
+    /// El ffmpeg que viaja con la app. Se usa el de `binaries` porque la copia que deja
+    /// tauri-build en `target` no está si `target` viene de la caché de CI.
     fn ffmpeg() -> PathBuf {
-        let exe = std::env::current_exe().unwrap();
-        let name = if cfg!(windows) {
-            "ffmpeg.exe"
-        } else {
-            "ffmpeg"
-        };
-        exe.parent().unwrap().parent().unwrap().join(name)
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "binaries/ffmpeg-{}{}",
+            env!("TAURI_ENV_TARGET_TRIPLE"),
+            std::env::consts::EXE_SUFFIX
+        ))
     }
 
     #[test]
