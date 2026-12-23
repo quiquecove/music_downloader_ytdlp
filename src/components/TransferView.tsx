@@ -79,9 +79,7 @@ export function TransferView({ tracks, library, transfer, initial, onBack }: Pro
 
   async function chooseDest() {
     const dir = await open({ directory: true, defaultPath: dest || undefined });
-    if (typeof dir !== "string") return;
-    transfer.clear();
-    change({ dest: dir });
+    if (typeof dir === "string") change({ dest: dir });
   }
 
   return (

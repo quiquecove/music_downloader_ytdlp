@@ -5,7 +5,7 @@ Sirve una página local con un audio y una portada y la descarga con los cinco p
 la app, usando las mismas opciones de postprocesado que src-tauri/src/download.rs
 (si cambian allí, hay que actualizarlas aquí). Comprueba códec, portada cuadrada,
 artista/título limpios y número de pista. También convierte cada descarga como «Pasar al
-móvil» (src-tauri/src/transfer.rs) y reduce una portada.
+móvil» (src-tauri/src/transfer.rs) y comprueba que lee portadas sin extensión.
 
 Uso: python3 tests/smoke_ffmpeg.py <target-triple>
 """
@@ -106,6 +106,18 @@ def cover_problems(ffmpeg: str, work: str) -> list[str]:
         )
         if run.returncode != 0 or not run.stdout.startswith(b"\xff\xd8\xff"):
             problems.append(f"no reduce {os.path.basename(source)}: {run.stderr[-300:]!r}")
+    # La carátula de Spotify/Tidal (cover.rs) también llega sin una extensión conocida.
+    image, out = os.path.join(work, "a.mp3.cover.img"), os.path.join(work, "a.mp3.cover.tmp")
+    audio = os.path.join(work, "a.mp3")
+    shutil.copy(png, image)
+    subprocess.run([*quiet, "-y", "-i", os.path.join(FIXTURES, "audio.m4a"), "-map", "0:a:0", audio], check=True)
+    run = subprocess.run(
+        [*quiet, "-y", "-i", audio, "-i", image, "-map", "0:a", "-map", "1:v:0", "-c", "copy",
+         "-map_metadata", "0", "-disposition:v:0", "attached_pic", "-id3v2_version", "3", "-f", "mp3", out],
+        capture_output=True, text=True,
+    )
+    if run.returncode != 0:
+        problems.append(f"no cambia la carátula: {run.stderr[-300:]}")
     return problems
 
 

@@ -52,7 +52,10 @@ export function useTransfer(onDone: (s: TransferSummary) => void) {
 
   return {
     settings,
-    change: (fields: Partial<TransferSettings>) => setSettings((s) => ({ ...s, ...fields })),
+    change(fields: Partial<TransferSettings>) {
+      clear(); // El resultado anterior ya no corresponde a lo que se ve.
+      setSettings((s) => ({ ...s, ...fields }));
+    },
     running,
     cancelling,
     progress,
