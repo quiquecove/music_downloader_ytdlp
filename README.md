@@ -89,6 +89,7 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 - **Vista previa**: playlists y lotes de enlaces muestran portada, artista y duración con una casilla por canción. Lo que ya tienes descargado aparece desmarcado.
 - **Cookies del navegador**: para contenido que pide sesión, como YouTube Music Premium.
 - **Historial**: buscador de lo descargado y aviso si vuelves a bajar algo.
+- **Pistas con error**: las que fallan salen aparte, arriba de «Descargas», agrupadas por playlist o álbum y con el motivo. Se reintentan o se quitan una a una o todas juntas. Al reintentar se usan las cookies del navegador elegido en ese momento. Si el enlace ya no sirve (borrado, privado, bloqueado en tu país…), «Buscar otra versión» busca la canción en YouTube Music y la descarga con el mismo número y en la misma carpeta; también puedes pegar otro enlace.
 - **Cola persistente**: si cierras la app a medias, la cola se retoma al abrirla.
 - **Reproductor**: pestaña «Biblioteca» con la carpeta de música por discos (etiquetas), playlists/carpetas o canciones, con buscador. Reproduce un disco o una playlist, en orden o en aleatorio, o «Aleatorio de todo» con la carpeta entera. Cola de reproducción editable («Reproduciendo»): arrastrar para reordenar, quitar, «a continuación» o «al final», repetir una o todas, y se recuerda al cerrar. Modo pantalla completa (botón de la barra o clic en la portada; Esc para salir) con portada grande, controles y lo siguiente de la cola. Espacio pausa; las teclas multimedia del teclado y el centro de control del sistema también funcionan. Si el sistema no sabe reproducir un formato (ALAC en Windows, Opus en un macOS antiguo), se convierte a AAC en la caché la primera vez. Las descargas terminadas y el historial tienen botón «Escuchar».
 - **Actualizar yt-dlp** desde el pie de la ventana, sin reinstalar la app.
@@ -114,6 +115,8 @@ src/                   Frontend React
   links.ts             Extraer enlaces de texto pegado, arrastrado o copiado
   preview.ts           Modelo de la vista previa con casillas
   downloads.ts         Tipos, presets, llamadas al backend y reducer de eventos
+  failures.ts          Motivo legible de los errores y agrupación por playlist
+  alternatives.ts      Otra versión en YouTube Music para una pista que ya no existe
   history.ts           Historial y detección de duplicados
   settings.ts          Preferencias que se recuerdan entre sesiones
   streaming.ts         Playlists de Spotify/Tidal: tipos y llamadas al backend

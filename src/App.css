@@ -245,6 +245,100 @@ button.secondary {
   word-break: break-word;
 }
 
+/* Pistas con error, separadas del resto de la cola. */
+.failed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-color: color-mix(in srgb, #d93025 45%, var(--border));
+}
+
+.failed h2,
+.failed h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.failed h3 {
+  font-size: 0.9rem;
+}
+
+.failed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.failed .actions button,
+.failed-buttons button,
+.alternative button:not(.link) {
+  padding: 4px 10px;
+  font-size: 0.85rem;
+}
+
+.failed-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.failed-list li {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.failed-row,
+.alternative-found {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.failed-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 45%;
+}
+
+/* Alineada con el título de la pista: miniatura (36) + hueco (10). */
+.alternative {
+  margin: 8px 0 0 46px;
+}
+
+.alternative-found {
+  padding: 8px 10px;
+  border: 1px dashed var(--accent);
+  border-radius: 8px;
+  font-size: 0.9rem;
+}
+
+.alternative-found .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alternative .match-picker {
+  margin: 6px 0 0;
+}
+
+.failed-list .error {
+  margin: 0;
+}
+
+.failed-list details {
+  word-break: break-word;
+}
+
+.failed-list summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
 header {
   display: flex;
   align-items: flex-start;
