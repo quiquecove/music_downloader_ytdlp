@@ -59,7 +59,9 @@ esac
 
 fetch() { # url destino
   echo "  descargando $1"
-  curl -fsSL --retry 3 -o "$2" "$1"
+  # Sin --retry-all-errors, un corte a mitad de descarga no se reintenta. Por debajo de 1 KB/s
+  # durante 30 s se da por cortada.
+  curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 30 -o "$2" "$1"
 }
 
 # --- LAME (codificador MP3) ---------------------------------------------------------------
