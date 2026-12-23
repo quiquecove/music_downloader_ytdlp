@@ -1,4 +1,5 @@
 import { Download, formatBytes, formatEta, formatShort, isActive, isVideo } from "../downloads";
+import { FailedList } from "./FailedList";
 import { Thumb } from "./Thumb";
 
 const STATUS_LABEL: Record<Download["status"], string> = {
@@ -14,18 +15,20 @@ const STATUS_LABEL: Record<Download["status"], string> = {
 interface Props {
   downloads: Download[];
   onCancel: (d: Download) => void;
-  onRetry: (d: Download) => void;
+  onRetry: (items: Download[]) => void;
+  onRemove: (items: Download[]) => void;
   onReveal: (path: string) => void;
   onPlay: (path: string) => void;
 }
 
-export function QueueList({ downloads, onCancel, onRetry, onReveal, onPlay }: Props) {
+export function QueueList({ downloads, onCancel, onRetry, onRemove, onReveal, onPlay }: Props) {
   return (
     <section className="list">
       {downloads.length === 0 && (
         <p className="empty">Aún no hay descargas. Pega enlaces arriba o arrástralos a la ventana.</p>
       )}
-      {downloads.map((d) => (
+      <FailedList downloads={downloads} onRetry={onRetry} onRemove={onRemove} />
+      {downloads.filter((d) => d.status !== "error").map((d) => (
         <article key={d.id} className={`card item ${d.status}`}>
           <div className="item-head">
             <Thumb src={d.thumbnail} size={40} />
@@ -50,8 +53,8 @@ export function QueueList({ downloads, onCancel, onRetry, onReveal, onPlay }: Pr
                 Cancelar
               </button>
             )}
-            {(d.status === "error" || d.status === "cancelled") && (
-              <button className="secondary" onClick={() => onRetry(d)}>
+            {d.status === "cancelled" && (
+              <button className="secondary" onClick={() => onRetry([d])}>
                 Reintentar
               </button>
             )}
@@ -71,7 +74,6 @@ export function QueueList({ downloads, onCancel, onRetry, onReveal, onPlay }: Pr
               <div style={{ width: `${d.percent ?? 30}%` }} />
             </div>
           )}
-          {d.error && <p className="error">{d.error}</p>}
         </article>
       ))}
     </section>

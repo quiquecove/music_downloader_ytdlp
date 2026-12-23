@@ -537,13 +537,18 @@ function App() {
   }
 
   // Al reintentar se usa un id nuevo para que los eventos tardíos del intento anterior no lo pisen.
-  function retry(d: Download) {
-    const id = nextId.current++;
-    update(d.id, (cur) => ({ ...requeue(cur), id }));
+  // Si ahora hay un navegador elegido se usan sus cookies: es lo que arregla los errores de sesión.
+  function retry(items: Download[]) {
+    for (const d of items) {
+      const id = nextId.current++;
+      update(d.id, (cur) => ({ ...requeue(cur), id, cookies: cookies || cur.cookies }));
+    }
   }
 
-  function retryFailed() {
-    downloads.filter((d) => d.status === "error" || d.status === "cancelled").forEach(retry);
+  function removeFailed(items: Download[]) {
+    if (items.length > 1 && !confirm(`¿Quitar de la lista ${items.length} pistas con error?`)) return;
+    const ids = new Set(items.map((d) => d.id));
+    setDownloads((list) => list.filter((d) => !ids.has(d.id)));
   }
 
   function redownload(entry: HistoryEntry) {
@@ -597,7 +602,8 @@ function App() {
   const running = count(["starting", "downloading", "processing"]);
   const queued = count(["queued"]);
   const done = count(["done"]);
-  const failed = count(["error", "cancelled"]);
+  const failed = count(["error"]);
+  const cancelled = count(["cancelled"]);
   const formatHint = FORMATS.find((f) => f.value === format)?.hint;
   const lines = url.split("\n").length;
 
@@ -835,7 +841,8 @@ function App() {
                   running && `${running} descargando`,
                   queued && `${queued} en cola`,
                   done && `${done} completadas`,
-                  failed && `${failed} con error o canceladas`,
+                  failed && `${failed} con error`,
+                  cancelled && `${cancelled} cancelada${cancelled === 1 ? "" : "s"}`,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -850,9 +857,12 @@ function App() {
                   ))}
                 </select>
               </label>
-              {failed > 0 && (
-                <button className="secondary" onClick={retryFailed}>
-                  Reintentar
+              {cancelled > 0 && (
+                <button
+                  className="secondary"
+                  onClick={() => retry(downloads.filter((d) => d.status === "cancelled"))}
+                >
+                  Reintentar canceladas
                 </button>
               )}
               {(running > 0 || queued > 0) && (
@@ -860,7 +870,7 @@ function App() {
                   Cancelar todo
                 </button>
               )}
-              {(done > 0 || downloads.some((d) => d.status === "cancelled")) && (
+              {(done > 0 || cancelled > 0) && (
                 <button className="secondary" onClick={clearFinished}>
                   Limpiar
                 </button>
@@ -869,7 +879,14 @@ function App() {
           )}
 
           {view === "queue" && (
-            <QueueList downloads={downloads} onCancel={cancel} onRetry={retry} onReveal={reveal} onPlay={playFile} />
+            <QueueList
+              downloads={downloads}
+              onCancel={cancel}
+              onRetry={retry}
+              onRemove={removeFailed}
+              onReveal={reveal}
+              onPlay={playFile}
+            />
           )}
         </section>
       </div>

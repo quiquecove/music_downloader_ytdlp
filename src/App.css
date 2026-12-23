@@ -245,6 +245,64 @@ button.secondary {
   word-break: break-word;
 }
 
+/* Pistas con error, separadas del resto de la cola. */
+.failed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-color: color-mix(in srgb, #d93025 45%, var(--border));
+}
+
+.failed h2,
+.failed h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.failed h3 {
+  font-size: 0.9rem;
+}
+
+.failed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.failed button.secondary {
+  padding: 4px 10px;
+  font-size: 0.85rem;
+}
+
+.failed-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.failed-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.failed-list .error {
+  margin: 0;
+}
+
+.failed-list details {
+  word-break: break-word;
+}
+
+.failed-list summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
 header {
   display: flex;
   align-items: flex-start;
