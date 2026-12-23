@@ -42,6 +42,8 @@ pub struct Track {
     pub year: Option<u16>,
     /// Segundos.
     pub duration: Option<f64>,
+    /// kbps.
+    pub bitrate: Option<u32>,
     /// Carpeta relativa a la de la biblioteca ("" = la principal). Las playlists van en la suya.
     pub folder: String,
     /// Fecha de modificación (ms desde 1970), para ordenar por "recientes".
@@ -142,6 +144,7 @@ pub fn read_track(path: &Path, root: Option<&Path>) -> Track {
         disc: None,
         year: None,
         duration: None,
+        bitrate: None,
         folder,
         modified,
     };
@@ -153,6 +156,10 @@ pub fn read_track(path: &Path, root: Option<&Path>) -> Track {
     if seconds > 0.0 {
         track.duration = Some(seconds);
     }
+    track.bitrate = file
+        .properties()
+        .audio_bitrate()
+        .or_else(|| file.properties().overall_bitrate());
     if let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) {
         if let Some(title) = clean(tag.title()) {
             track.title = title;

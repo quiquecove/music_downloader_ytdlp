@@ -9,7 +9,8 @@
   font-size: 15px;
   line-height: 1.4;
   color: #1d1d1f;
-  background: #f4f4f6;
+  --page: #f4f4f6;
+  background: var(--page);
   --accent: #e0245e;
   --muted: #6b6b76;
   --card: #ffffff;
@@ -23,7 +24,8 @@
 /* Oscuro: si el usuario lo elige, o si sigue al sistema y el sistema está en oscuro. */
 :root[data-theme="dark"] {
   color: #f2f2f4;
-  background: #151518;
+  --page: #151518;
+  background: var(--page);
   --muted: #9c9ca6;
   --card: #1f1f24;
   --border: #2e2e35;
@@ -35,7 +37,8 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color: #f2f2f4;
-    background: #151518;
+    --page: #151518;
+    background: var(--page);
     --muted: #9c9ca6;
     --card: #1f1f24;
     --border: #2e2e35;
@@ -1258,6 +1261,73 @@ button.inline-link {
 .library .toolbar input[type="search"] {
   padding: 5px 10px;
   font-size: 0.9rem;
+}
+
+/* Pasar al móvil. */
+.transfer h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.transfer-quality {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.transfer-quality select {
+  padding: 4px 10px;
+  font-size: 0.9rem;
+}
+
+.transfer-status .meta {
+  color: var(--muted);
+}
+
+.transfer-failed {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  max-height: 160px;
+  overflow-y: auto;
+  font-size: 0.9rem;
+}
+
+.transfer-list li + li {
+  border-top: 1px solid var(--border);
+}
+
+.transfer-list .track-row {
+  flex-direction: row;
+  color: inherit;
+  font-size: inherit;
+}
+
+.transfer-list input {
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+
+/* Siempre a la vista, aunque la lista sea larga. */
+.transfer-go {
+  position: sticky;
+  bottom: var(--player-space, 0px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  background: var(--page);
+  border-top: 1px solid var(--border);
+}
+
+.transfer-go .error {
+  margin: 0;
+}
+
+/* En ventanas anchas la lista tiene su propio scroll, que ya acaba encima del reproductor. */
+@media (min-width: 1180px) {
+  .transfer-go {
+    bottom: 0;
+  }
 }
 
 /* --- Reproductor a pantalla completa ------------------------------------------------------ */
