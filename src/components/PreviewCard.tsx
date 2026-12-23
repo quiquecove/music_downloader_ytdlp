@@ -12,7 +12,8 @@ import {
   toggleOfficial,
   updateItem,
 } from "../preview";
-import { SERVICE_NAME, StreamingMatch, manualEntry } from "../streaming";
+import { SERVICE_NAME, StreamingMatch } from "../streaming";
+import { MatchPicker, entrySummary } from "./MatchPicker";
 import { Thumb } from "./Thumb";
 
 interface Props {
@@ -238,17 +239,13 @@ function StreamingRow({
 }) {
   const m = item.streaming!;
   const [open, setOpen] = useState(false);
-  const [link, setLink] = useState("");
   const chosen = m.chosen;
-  const off = chosen?.duration != null && item.duration != null ? Math.round(chosen.duration - item.duration) : null;
 
   function choose(entry: PlaylistEntry) {
     onMatch({ ...m, state: "manual", chosen: entry });
     setOpen(false);
-    setLink("");
   }
 
-  const pasted = manualEntry(link);
   return (
     <li className={`streaming-row ${m.state}`}>
       <label className="preview-row">
@@ -274,15 +271,7 @@ function StreamingRow({
           {MATCH_LABEL[m.state] && <span className="match-state">{MATCH_LABEL[m.state]}</span>}
           {chosen && (
             <span className="title" title={chosen.url}>
-              {[
-                chosen.title ?? chosen.url,
-                chosen.artist,
-                chosen.duration != null && formatEta(chosen.duration),
-                off != null && Math.abs(off) >= 3 && `${off > 0 ? "+" : ""}${off} s`,
-                chosen.topic && "YouTube Music",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+              {entrySummary(chosen, item.duration)}
             </span>
           )}
           {m.state === "error" && m.error && <span className="title">{m.error}</span>}
@@ -293,42 +282,7 @@ function StreamingRow({
           </button>
         )}
       </div>
-      {open && (
-        <div className="match-picker">
-          {m.candidates.length > 0 && (
-            <ul>
-              {m.candidates.map((c) => (
-                <li key={c.url}>
-                  <button
-                    type="button"
-                    className={`link candidate ${c.url === chosen?.url ? "selected" : ""}`}
-                    onClick={() => choose(c)}
-                  >
-                    {c.title ?? c.url}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <form
-            className="match-link"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (pasted) choose(pasted);
-            }}
-          >
-            <input
-              type="url"
-              placeholder="O pega un enlace de YouTube"
-              value={link}
-              onChange={(e) => setLink(e.currentTarget.value)}
-            />
-            <button type="submit" className="secondary" disabled={!pasted}>
-              Usar
-            </button>
-          </form>
-        </div>
-      )}
+      {open && <MatchPicker candidates={m.candidates} chosen={chosen} onChoose={choose} />}
     </li>
   );
 }

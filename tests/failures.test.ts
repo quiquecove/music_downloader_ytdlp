@@ -21,8 +21,19 @@ test("explica los errores habituales de yt-dlp y conserva el original", () => {
   }
 });
 
+test("solo propone otra versión si el problema es del enlace", () => {
+  assert.equal(explainFailure("[youtube] abc: Video unavailable").replaceable, true);
+  assert.equal(explainFailure("[youtube] abc: Private video").replaceable, true);
+  assert.equal(explainFailure("HTTP Error 429: Too Many Requests").replaceable, false);
+  assert.equal(explainFailure("No space left on device").replaceable, false);
+});
+
 test("un error desconocido se muestra sin el prefijo del extractor", () => {
-  assert.deepEqual(explainFailure("[soundcloud] 123: Algo raro"), { reason: "Algo raro", detail: null });
+  assert.deepEqual(explainFailure("[soundcloud] 123: Algo raro"), {
+    reason: "Algo raro",
+    detail: null,
+    replaceable: false,
+  });
   assert.equal(explainFailure(null).reason, "Error desconocido.");
 });
 

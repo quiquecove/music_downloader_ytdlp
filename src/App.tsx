@@ -63,6 +63,8 @@ import { LibraryView } from "./components/LibraryView";
 import { PlayQueue } from "./components/PlayQueue";
 import { PlayerBar } from "./components/PlayerBar";
 import { FullPlayer } from "./components/FullPlayer";
+import { withAlternative } from "./alternatives";
+import { useAlternatives } from "./useAlternatives";
 import { usePlayer } from "./usePlayer";
 import "./App.css";
 
@@ -132,6 +134,7 @@ function App() {
   const [libraryDir, setLibraryDir] = useState(() => localStorage.getItem(LIBRARY_DIR_KEY) ?? "");
   const [libraryVersion, setLibraryVersion] = useState(0);
   const libraryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const { alternatives, search, choose, forget } = useAlternatives(cookies);
   const player = usePlayer();
   const [fullPlayer, setFullPlayer] = useState(false);
   const closeFullPlayer = useCallback(() => setFullPlayer(false), []);
@@ -448,6 +451,7 @@ function App() {
               organize: p.organize,
               tags: toTags(t),
               cover: t.cover,
+              song: { artist: i.artist ?? "", title: t.title, duration: t.duration },
               // MusicBrainz solo hace falta si el servicio no da el álbum (Spotify sin claves).
               lookup:
                 p.musicbrainz && !isVideo(p.format) && !t.album
@@ -469,6 +473,7 @@ function App() {
             source: sourceLabel(i.source),
             organize: p.organize,
             lookup: p.musicbrainz && !isVideo(p.format) ? lookupQuery(i) : null,
+            song: lookupQuery(i),
             format: p.format,
             outputDir: p.outputDir,
             cookies: p.cookies,
@@ -538,15 +543,25 @@ function App() {
 
   // Al reintentar se usa un id nuevo para que los eventos tardíos del intento anterior no lo pisen.
   // Si ahora hay un navegador elegido se usan sus cookies: es lo que arregla los errores de sesión.
-  function retry(items: Download[]) {
+  function retry(items: Download[], change: (d: Download) => Download = (d) => d) {
+    forget(items);
     for (const d of items) {
       const id = nextId.current++;
-      update(d.id, (cur) => ({ ...requeue(cur), id, cookies: cookies || cur.cookies }));
+      update(d.id, (cur) => ({ ...requeue(change(cur)), id, cookies: cookies || cur.cookies }));
     }
+  }
+
+  /** Descarga las versiones elegidas en lugar de los enlaces que fallaron. */
+  function replaceFailed(items: Download[]) {
+    retry(items, (d) => {
+      const entry = alternatives[d.id]?.chosen;
+      return entry ? withAlternative(d, entry) : d;
+    });
   }
 
   function removeFailed(items: Download[]) {
     if (items.length > 1 && !confirm(`¿Quitar de la lista ${items.length} pistas con error?`)) return;
+    forget(items);
     const ids = new Set(items.map((d) => d.id));
     setDownloads((list) => list.filter((d) => !ids.has(d.id)));
   }
@@ -886,6 +901,7 @@ function App() {
               onRemove={removeFailed}
               onReveal={reveal}
               onPlay={playFile}
+              alternatives={{ alternatives, onSearch: search, onChoose: choose, onReplace: replaceFailed }}
             />
           )}
         </section>

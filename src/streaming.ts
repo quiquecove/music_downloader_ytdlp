@@ -60,7 +60,10 @@ export interface MatchResult {
 }
 
 /** Busca la canción en YouTube Music y comprueba duración y artista de las mejores candidatas. */
-export function matchTrack(track: StreamingTrack, cookies: string): Promise<MatchResult> {
+export function matchTrack(
+  track: Pick<StreamingTrack, "title" | "artists" | "duration">,
+  cookies: string,
+): Promise<MatchResult> {
   return invoke<MatchResult>("match_track", {
     query: { title: track.title, artists: track.artists, duration: track.duration },
     cookiesBrowser: cookies || null,

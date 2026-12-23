@@ -1,5 +1,5 @@
 import { Download, formatBytes, formatEta, formatShort, isActive, isVideo } from "../downloads";
-import { FailedList } from "./FailedList";
+import { AlternativeProps, FailedList } from "./FailedList";
 import { Thumb } from "./Thumb";
 
 const STATUS_LABEL: Record<Download["status"], string> = {
@@ -19,15 +19,16 @@ interface Props {
   onRemove: (items: Download[]) => void;
   onReveal: (path: string) => void;
   onPlay: (path: string) => void;
+  alternatives: AlternativeProps;
 }
 
-export function QueueList({ downloads, onCancel, onRetry, onRemove, onReveal, onPlay }: Props) {
+export function QueueList({ downloads, onCancel, onRetry, onRemove, onReveal, onPlay, alternatives }: Props) {
   return (
     <section className="list">
       {downloads.length === 0 && (
         <p className="empty">Aún no hay descargas. Pega enlaces arriba o arrástralos a la ventana.</p>
       )}
-      <FailedList downloads={downloads} onRetry={onRetry} onRemove={onRemove} />
+      <FailedList downloads={downloads} onRetry={onRetry} onRemove={onRemove} {...alternatives} />
       {downloads.filter((d) => d.status !== "error").map((d) => (
         <article key={d.id} className={`card item ${d.status}`}>
           <div className="item-head">

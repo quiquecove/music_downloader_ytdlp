@@ -271,7 +271,9 @@ button.secondary {
   flex-wrap: wrap;
 }
 
-.failed button.secondary {
+.failed .actions button,
+.failed-buttons button,
+.alternative button:not(.link) {
   padding: 4px 10px;
   font-size: 0.85rem;
 }
@@ -283,11 +285,45 @@ button.secondary {
 }
 
 .failed-list li {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+
+.failed-row,
+.alternative-found {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 0;
-  border-top: 1px solid var(--border);
+}
+
+.failed-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 45%;
+}
+
+/* Alineada con el título de la pista: miniatura (36) + hueco (10). */
+.alternative {
+  margin: 8px 0 0 46px;
+}
+
+.alternative-found {
+  padding: 8px 10px;
+  border: 1px dashed var(--accent);
+  border-radius: 8px;
+  font-size: 0.9rem;
+}
+
+.alternative-found .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alternative .match-picker {
+  margin: 6px 0 0;
 }
 
 .failed-list .error {
