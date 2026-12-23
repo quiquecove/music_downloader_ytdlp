@@ -12,6 +12,8 @@ export interface Track {
   year: number | null;
   /** Segundos. */
   duration: number | null;
+  /** kbps. */
+  bitrate?: number | null;
   /** Carpeta relativa a la de la biblioteca ("" = la principal). */
   folder: string;
   modified: number | null;

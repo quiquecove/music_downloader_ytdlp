@@ -1,5 +1,6 @@
 /** Iconos del reproductor (SVG de 24×24, del color del texto). */
 const PATHS = {
+  phone: "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm0 3v12h8V5H8Zm3 13.2v1.6h2v-1.6h-2Z",
   play: "M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z",
   pause: "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z",
   next: "M5 6.2v11.6a.8.8 0 0 0 1.2.7L15 13v4.8h2.5V6.2H15V11L6.2 5.5a.8.8 0 0 0-1.2.7Z",

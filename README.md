@@ -89,6 +89,7 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 - **MusicBrainz**: completa álbum, fecha, artista del álbum y número de pista si encuentra la canción con seguridad.
 - **Calidad de origen**: la vista previa muestra el códec y el bitrate reales y avisa si conviertes audio con pérdida a FLAC/ALAC/WAV.
 - **Vista previa**: playlists y lotes de enlaces muestran portada, artista y duración con una casilla por canción. Lo que ya tienes descargado aparece desmarcado.
+- **Pasar al móvil**: en «Biblioteca», copia playlists o discos a un USB, una tarjeta o una carpeta sincronizada (iCloud Drive, Google Drive, OneDrive, Syncthing). Por defecto se mantiene la calidad original; para ahorrar espacio se puede convertir a AAC o MP3 a 256, 192 o 128 kbps, con etiquetas y una portada más pequeña, sin tocar la biblioteca. Lo que ya ocupa menos se copia sin convertir y nunca se sube el bitrate por encima de lo que aporta el original. Cada playlist va en su carpeta con una lista `.m3u8` que guarda el orden. La siguiente vez solo se pasa lo nuevo o lo que ha cambiado: el destino lleva un `.music-downloader.json` con lo que puso la app. Si cambias de formato, la copia anterior se sustituye; los archivos que no puso la app no se tocan, y lo que quites de la biblioteca no se borra del móvil.
 - **Cookies del navegador**: para contenido que pide sesión, como YouTube Music Premium.
 - **Historial**: buscador de lo descargado y aviso si vuelves a bajar algo.
 - **Pistas con error**: las que fallan salen aparte, arriba de «Descargas», agrupadas por playlist o álbum y con el motivo. Se reintentan o se quitan una a una o todas juntas. Al reintentar se usan las cookies del navegador elegido en ese momento. Si el enlace ya no sirve (borrado, privado, bloqueado en tu país…), «Buscar otra versión» busca la canción en YouTube Music y la descarga con el mismo número y en la misma carpeta; también puedes pegar otro enlace.
@@ -125,6 +126,8 @@ src/                   Frontend React
   settings.ts          Preferencias que se recuerdan entre sesiones
   streaming.ts         Playlists de Spotify/Tidal: tipos y llamadas al backend
   library.ts           Biblioteca: tipos, agrupar por disco/carpeta y llamadas al backend
+  transfer.ts          Pasar al móvil: calidad, carpetas de destino y llamadas al backend
+  useTransfer.ts       Hook de la copia al móvil: progreso, resultado y destino recordado
   player.ts            Cola de reproducción (aleatorio, repetir, reordenar), sin efectos
   usePlayer.ts         Hook del reproductor: <audio>, teclado y Media Session
 src-tauri/src/
@@ -133,6 +136,7 @@ src-tauri/src/
   search.rs            Busca canciones por nombre en YouTube Music (o en YouTube con yt-dlp si falla)
   streaming.rs         Lee playlists, álbumes y canciones de Spotify (API o página pública) y Tidal (API)
   matcher.rs           Busca cada canción de Spotify/Tidal en YouTube Music y valora las candidatas
+  transfer.rs          Copia o convierte (ffmpeg + lofty) playlists y discos a un USB o carpeta
   cover.rs             Pone la carátula original con ffmpeg, sin recodificar
   updater.rs           Actualiza yt-dlp en la carpeta de datos de la app
   loudness.rs          Mide la sonoridad (EBU R128) para igualar el volumen, con caché

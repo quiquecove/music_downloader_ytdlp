@@ -4,7 +4,8 @@
 Sirve una página local con un audio y una portada y la descarga con los cinco presets de
 la app, usando las mismas opciones de postprocesado que src-tauri/src/download.rs
 (si cambian allí, hay que actualizarlas aquí). Comprueba códec, portada cuadrada,
-artista/título limpios y número de pista.
+artista/título limpios y número de pista. También convierte cada descarga como «Pasar al
+móvil» (src-tauri/src/transfer.rs) y comprueba que lee portadas sin extensión.
 
 Uso: python3 tests/smoke_ffmpeg.py <target-triple>
 """
@@ -68,6 +69,58 @@ def ytdlp_args(fmt: str, ffmpeg_dir: str, out: str, url: str) -> list[str]:
     return args + ["--", url]
 
 
+def transfer_problems(ffmpeg: str, ffprobe: str, path: str, work: str) -> list[str]:
+    """Las conversiones de «Pasar al móvil»: convert_args y cover_args de transfer.rs."""
+    problems = []
+    quiet = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
+    for codec, encoder, muxer, extra in (
+        ("aac", "aac", "mp4", ["-movflags", "+faststart"]),
+        ("mp3", "libmp3lame", "mp3", []),
+    ):
+        out = os.path.join(work, f"movil.{muxer}")
+        run = subprocess.run(
+            [*quiet, "-y", "-i", path, "-map", "0:a:0", "-vn", "-map_metadata", "-1",
+             "-c:a", encoder, "-b:a", "160k", *extra, "-f", muxer, out],
+            capture_output=True, text=True,
+        )
+        if run.returncode != 0:
+            problems.append(f"no convierte a {codec}: {run.stderr[-300:]}")
+        elif [s["codec_name"] for s in probe(ffprobe, out)["streams"]] != [codec]:
+            problems.append(f"la conversión no es {codec}")
+    return problems
+
+
+def cover_problems(ffmpeg: str, work: str) -> list[str]:
+    """Reduce portadas PNG, JPEG y WebP sin fiarse de la extensión, como transfer.rs."""
+    problems = []
+    quiet = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
+    png = os.path.join(work, "cover.png")
+    subprocess.run([*quiet, "-y", "-i", os.path.join(FIXTURES, "cover.jpg"), "-c:v", "png", png], check=True)
+    for source in (png, os.path.join(FIXTURES, "cover.jpg"), os.path.join(FIXTURES, "cover.webp")):
+        cover = os.path.join(work, "1.cover")
+        shutil.copy(source, cover)
+        run = subprocess.run(
+            [*quiet, "-i", cover, "-vf", r"scale=min(600\,iw):-2", "-frames:v", "1",
+             "-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "pipe:1"],
+            capture_output=True,
+        )
+        if run.returncode != 0 or not run.stdout.startswith(b"\xff\xd8\xff"):
+            problems.append(f"no reduce {os.path.basename(source)}: {run.stderr[-300:]!r}")
+    # La carátula de Spotify/Tidal (cover.rs) también llega sin una extensión conocida.
+    image, out = os.path.join(work, "a.mp3.cover.img"), os.path.join(work, "a.mp3.cover.tmp")
+    audio = os.path.join(work, "a.mp3")
+    shutil.copy(png, image)
+    subprocess.run([*quiet, "-y", "-i", os.path.join(FIXTURES, "audio.m4a"), "-map", "0:a:0", audio], check=True)
+    run = subprocess.run(
+        [*quiet, "-y", "-i", audio, "-i", image, "-map", "0:a", "-map", "1:v:0", "-c", "copy",
+         "-map_metadata", "0", "-disposition:v:0", "attached_pic", "-id3v2_version", "3", "-f", "mp3", out],
+        capture_output=True, text=True,
+    )
+    if run.returncode != 0:
+        problems.append(f"no cambia la carátula: {run.stderr[-300:]}")
+    return problems
+
+
 def probe(ffprobe: str, path: str) -> dict:
     out = subprocess.run(
         [ffprobe, "-v", "error", "-show_streams", "-show_format", "-of", "json", path],
@@ -92,6 +145,7 @@ def main() -> int:
         shutil.copy(os.path.join(binaries, f"{name}-{triple}{exe}"), dst)
         os.chmod(dst, 0o755)
     ffprobe = os.path.join(bin_dir, "ffprobe" + exe)
+    ffmpeg = os.path.join(bin_dir, "ffmpeg" + exe)
 
     class QuietHandler(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *args):
@@ -107,7 +161,7 @@ def main() -> int:
         with open(os.path.join(site, name), "w", encoding="utf-8") as f:
             f.write(page(audio, cover, port))
 
-    failures = []
+    failures = cover_problems(ffmpeg, work)
     for name in cases:
         for fmt, codec in EXPECTED_CODEC.items():
             out = os.path.join(work, "out", name, fmt)
@@ -140,6 +194,8 @@ def main() -> int:
                 problems.append(f"título {tags.get('title')!r}")
             if str(tags.get("track", tags.get("tracknumber", ""))).split("/")[0] != "7":
                 problems.append(f"pista {tags.get('track')!r}")
+
+            problems += transfer_problems(ffmpeg, ffprobe, os.path.join(out, files[0]), work)
 
             status = "OK" if not problems else "FALLO: " + ", ".join(problems)
             print(f"{label:16} {files[0]:45} {status}")

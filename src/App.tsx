@@ -25,6 +25,8 @@ import {
   updateYtdlp,
   ytdlpVersion,
 } from "./downloads";
+import { useTransfer } from "./useTransfer";
+import { describeSummary } from "./transfer";
 import { checkAppUpdate, installAppUpdate } from "./appUpdate";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { HistoryEntry, addEntry, loadHistory, mediaKey, saveHistory } from "./history";
@@ -141,6 +143,9 @@ function App() {
   /** Progreso de la instalación (undefined = no se está instalando). */
   const [installing, setInstalling] = useState<number | null | undefined>(undefined);
   const [theme, setTheme] = useState<Theme>(loadTheme);
+  const transfer = useTransfer((s) => {
+    if (!s.cancelled) notify(s.stopped ? "No se ha terminado de pasar la música" : "Música pasada", s.stopped ?? describeSummary(s));
+  });
   const [concurrency, setConcurrency] = useState(saved.concurrency ?? 3);
   const [resolving, setResolving] = useState<{ done: number; total: number } | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -1101,6 +1106,7 @@ function App() {
               dir={libraryDir || outputDir}
               version={libraryVersion}
               player={player}
+              transfer={transfer}
               onChooseFolder={chooseLibraryFolder}
             />
           )}
