@@ -16,7 +16,6 @@
   --border: #e3e3e8;
   --hover: rgba(0, 0, 0, 0.04);
   --player-bg: rgba(255, 255, 255, 0.88);
-  --player-space: 0px;
   color-scheme: light;
 }
 
@@ -893,33 +892,53 @@ button.inline-link {
  * historial e información a la derecha, con su propio scroll para que no haya que bajar.
  */
 @media (min-width: 1180px) {
+  /* La app ocupa justo el alto de la ventana (menos la barra del reproductor) y cada columna
+     tiene su propio scroll: no hay que bajar la página para ver nada. */
+  .scroll {
+    overflow: hidden;
+  }
+
   .app {
     max-width: 1680px;
-    padding: 24px 32px;
-    min-height: 100vh;
+    padding: 24px 32px 16px;
+    height: 100%;
+  }
+
+  .app > header,
+  .app > .banner,
+  .app > .footer {
+    flex-shrink: 0;
   }
 
   .columns {
     flex-direction: row;
-    align-items: flex-start;
+    align-items: stretch;
     gap: 24px;
     flex: 1;
+    min-height: 0;
   }
 
   .col-input {
     flex: 5 1 0;
-    position: sticky;
-    top: 16px;
-    max-height: calc(100vh - 32px - var(--player-space));
     overflow-y: auto;
+    /* Para que el contorno de foco y las sombras no se corten con el scroll. */
+    padding: 2px;
+    margin: -2px;
   }
 
   .col-output {
     flex: 6 1 0;
+    min-height: 0;
+  }
+
+  .col-output > * {
+    flex-shrink: 0;
   }
 
   .col-output > .list {
-    max-height: calc(100vh - 230px - var(--player-space));
+    flex: 1 1 auto;
+    flex-shrink: 1;
+    min-height: 0;
     overflow-y: auto;
   }
 
@@ -934,9 +953,16 @@ button.inline-link {
 
 /* --- Reproductor -------------------------------------------------------------------------- */
 
-.app.with-player {
-  --player-space: 84px;
-  padding-bottom: calc(24px + var(--player-space));
+.shell {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .icon {
@@ -992,12 +1018,9 @@ button.inline-link {
 }
 
 .player-bar {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  flex-shrink: 0;
   z-index: 20;
-  height: 76px;
+  height: 68px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(280px, 2fr) minmax(0, 1fr);
   align-items: center;
@@ -1581,4 +1604,152 @@ button.inline-link {
   .full-queue {
     display: none;
   }
+}
+
+/* --- Mini reproductor (ventanita flotante) ------------------------------------------------ */
+
+.mini-window,
+.mini-window body {
+  height: 100%;
+  overflow: hidden;
+  background: var(--card);
+}
+
+.mini-window #root {
+  height: 100%;
+}
+
+.mini {
+  position: relative;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 16px;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+.mini-cover .thumb {
+  display: block;
+  width: 72px;
+  height: 72px;
+  border-radius: 8px;
+}
+
+.mini-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-self: stretch;
+  justify-content: center;
+}
+
+.mini-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-right: 52px;
+}
+
+.mini-text strong,
+.mini-text .meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mini-controls .icon-btn {
+  padding: 5px;
+}
+
+.mini-controls .icon-btn.play {
+  padding: 7px;
+  margin: 0 2px;
+}
+
+.mini-time {
+  margin-left: auto;
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mini-corner {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 0;
+  color: var(--muted);
+}
+
+.mini-corner .icon-btn {
+  padding: 4px;
+}
+
+.mini-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: var(--border);
+  cursor: pointer;
+}
+
+.mini-progress:hover {
+  height: 6px;
+}
+
+.mini-progress > div {
+  height: 100%;
+  background: var(--accent);
+}
+
+/* --- Ajustes de reproducción -------------------------------------------------------------- */
+
+.playback-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.playback-settings h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+
+.playback-settings label.check {
+  margin-top: 0;
+  font-size: 0.95rem;
+}
+
+.playback-settings .hint {
+  margin: -4px 0 4px 24px;
+}
+
+.playback-settings label.inline {
+  color: inherit;
+  font-size: 0.95rem;
+  flex-wrap: wrap;
+}
+
+.playback-settings select {
+  padding: 4px 8px;
+  font-size: 0.9rem;
+}
+
+button.secondary.selected-btn {
+  border-color: var(--accent);
+  color: var(--accent);
 }
