@@ -206,7 +206,9 @@ export function toggleOfficial(item: PreviewItem): PreviewItem {
 }
 
 /** Artista y título limpios para buscar en MusicBrainz, o null si no se pueden deducir. */
-export function lookupQuery(item: PreviewItem): { artist: string; title: string; duration: number | null } | null {
+export function lookupQuery(
+  item: Pick<PreviewItem, "title" | "artist" | "duration" | "topic">,
+): { artist: string; title: string; duration: number | null } | null {
   let title = (item.title ?? "").replace(TITLE_NOISE, "").trim();
   let artist = (item.artist ?? "").replace(/\s*(?:- Topic|VEVO)$/i, "").trim();
   const split = title.match(/^(.+?) - (.+)$/);

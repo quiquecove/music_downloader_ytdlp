@@ -42,6 +42,25 @@ export function linksFromInput(text: string): string[] {
   return plain ? [plain] : [];
 }
 
+/** Lo que yt-dlp entiende sin ser un enlace http: "spotify:track:…", "ytsearch5:…", "file://…". */
+const SPECIAL_RE = /^(?:spotify:|\w*search\w*:|\w+:\/\/)/i;
+/** Un enlace pegado sin "https://": "youtu.be/abc", "www.youtube.com/watch?v=abc". */
+const BARE_URL_RE = /^(?:[\w-]+\.)+[a-z]{2,}\/\S+$/i;
+
+/**
+ * Nombres de canciones que buscar, uno por línea. Vacío si el texto lleva algún enlace (entonces
+ * se añade con `linksFromInput`).
+ */
+export function songQueries(text: string): string[] {
+  if (extractUrls(text).length > 0) return [];
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim().replace(/\s+/g, " "))
+    .filter(Boolean);
+  if (lines.some((l) => SPECIAL_RE.test(l) || BARE_URL_RE.test(l))) return [];
+  return [...new Set(lines)];
+}
+
 export function isKnownMediaUrl(url: string): boolean {
   try {
     const host = new URL(url).hostname.toLowerCase();

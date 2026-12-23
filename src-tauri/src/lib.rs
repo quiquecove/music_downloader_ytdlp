@@ -4,6 +4,7 @@ mod library;
 mod matcher;
 mod musicbrainz;
 mod resolve;
+mod search;
 mod streaming;
 mod updater;
 
@@ -25,6 +26,7 @@ pub fn run() {
             download::cancel_download,
             resolve::resolve_url,
             resolve::search_music,
+            search::search_songs,
             streaming::fetch_streaming,
             matcher::match_track,
             updater::ytdlp_version,

@@ -28,7 +28,8 @@ import {
 import { checkAppUpdate, installAppUpdate } from "./appUpdate";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { HistoryEntry, addEntry, loadHistory, mediaKey, saveHistory } from "./history";
-import { clipboardLinks, linksFromInput } from "./links";
+import { clipboardLinks, linksFromInput, songQueries } from "./links";
+import { Search, SearchGroup, SearchKind, Song, searchSongs } from "./search";
 import {
   Preview,
   PreviewGroup,
@@ -59,6 +60,7 @@ import { HistoryList } from "./components/HistoryList";
 import { InfoView } from "./components/InfoView";
 import { PreviewCard } from "./components/PreviewCard";
 import { QueueList } from "./components/QueueList";
+import { SearchCard } from "./components/SearchCard";
 import { LibraryView } from "./components/LibraryView";
 import { PlayQueue } from "./components/PlayQueue";
 import { PlayerBar } from "./components/PlayerBar";
@@ -84,6 +86,8 @@ const THEMES: { value: Theme; label: string }[] = [
 const RESOLVE_PARALLEL = 3;
 /** Canciones de Spotify/Tidal que se buscan a la vez en YouTube Music. */
 const MATCH_PARALLEL = 3;
+/** Nombres que se buscan a la vez al escribir varios. */
+const SEARCH_PARALLEL = 3;
 const LAST_CLIPBOARD_KEY = "lastClipboardLinks";
 const LIBRARY_DIR_KEY = "libraryDir";
 
@@ -123,6 +127,9 @@ function App() {
   const [concurrency, setConcurrency] = useState(saved.concurrency ?? 3);
   const [resolving, setResolving] = useState<{ done: number; total: number } | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [search, setSearch] = useState<Search | null>(null);
+  /** Cambia con cada búsqueda, para descartar las respuestas de la anterior. */
+  const searchId = useRef(0);
   const [clipboardOffer, setClipboardOffer] = useState<string[] | null>(null);
   const [dragging, setDragging] = useState(false);
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
@@ -317,6 +324,61 @@ function App() {
     if (typeof dir === "string") setOutputDir(dir);
   }
 
+  /** Lo que se escribe o se suelta en la ventana: enlaces para añadir o nombres para buscar. */
+  function addInput(text: string) {
+    const queries = songQueries(text);
+    if (queries.length === 0) {
+      addLinks(text);
+      return;
+    }
+    // Para vídeo se empieza por los videoclips: las canciones son audio con una imagen fija.
+    runSearch(queries, search?.kind ?? (isVideo(format) ? "videos" : "songs"));
+    // En ventanas pequeñas los resultados quedan por debajo del formulario.
+    setTimeout(() => document.querySelector(".search")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }
+
+  async function runSearch(queries: string[], kind: SearchKind) {
+    const id = ++searchId.current;
+    setSearch({ kind, groups: queries.map((query) => ({ query, results: null })) });
+    const set = (i: number, fields: Partial<SearchGroup>) => {
+      if (searchId.current !== id) return;
+      setSearch((s) => s && { ...s, groups: s.groups.map((g, j) => (j === i ? { ...g, ...fields } : g)) });
+    };
+    let next = 0;
+    const worker = async () => {
+      while (next < queries.length && searchId.current === id) {
+        const i = next++;
+        try {
+          set(i, { results: await searchSongs(queries[i], kind, cookies) });
+        } catch (err) {
+          set(i, { error: String(err) });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(SEARCH_PARALLEL, queries.length) }, worker));
+  }
+
+  function closeSearch() {
+    searchId.current++;
+    setSearch(null);
+  }
+
+  function downloadSong(song: Song) {
+    enqueue([
+      newDownload(nextId.current++, {
+        url: song.url,
+        title: song.title,
+        artist: song.artist,
+        thumbnail: song.thumbnail,
+        organize,
+        lookup: musicbrainz && !isVideo(format) ? lookupQuery(song) : null,
+        format,
+        outputDir,
+        cookies,
+      }),
+    ]);
+  }
+
   /**
    * Analiza uno o varios enlaces con yt-dlp (sin descargar) y prepara la vista previa.
    * Un único enlace a una canción nueva va directo a la cola; lo demás pide confirmación.
@@ -493,14 +555,14 @@ function App() {
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    addLinks(url);
+    addInput(url);
   }
 
-  // Intro añade; Mayús+Intro hace salto de línea para escribir varios enlaces.
+  // Intro añade o busca; Mayús+Intro hace salto de línea para escribir varias líneas.
   function onUrlKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      addLinks(url);
+      addInput(url);
     }
   }
 
@@ -521,7 +583,7 @@ function App() {
       .split(/\r?\n/)
       .filter((l) => !l.startsWith("#"))
       .join("\n");
-    if (links.trim()) addLinks(links);
+    if (links.trim()) addInput(links);
   }
 
   function cancel(d: Download) {
@@ -600,6 +662,7 @@ function App() {
   const failed = count(["error", "cancelled"]);
   const formatHint = FORMATS.find((f) => f.value === format)?.hint;
   const lines = url.split("\n").length;
+  const searching = songQueries(url).length > 0;
 
   return (
     <main
@@ -620,7 +683,7 @@ function App() {
         <div>
           <h1>Music Downloader</h1>
           <p className="subtitle">
-            Pega o arrastra enlaces de canciones o playlists de YouTube, SoundCloud o cualquier web compatible con
+            Escribe el nombre de una canción, o pega o arrastra enlaces de canciones o playlists de YouTube, SoundCloud o cualquier web compatible con
             yt-dlp. De Spotify y Tidal se copian las listas buscando cada canción en YouTube Music.
           </p>
         </div>
@@ -697,7 +760,8 @@ function App() {
           <form className="card form" onSubmit={submit}>
             <textarea
               className="url"
-              placeholder="Enlace de una canción o de una playlist (puedes pegar varios, uno por línea)"
+              placeholder="Nombre de una canción, o enlace de una canción o playlist (varios, uno por línea)"
+              aria-label="Nombre o enlace"
               value={url}
               rows={Math.min(Math.max(lines, 1), 5)}
               onChange={(e) => setUrl(e.currentTarget.value)}
@@ -768,16 +832,31 @@ function App() {
                 {cookies !== "safari" && cookies !== "firefox" && " En Mac te pedirá permiso del llavero la primera vez."}
               </p>
             )}
-            <button type="submit" disabled={!url.trim() || !outputDir || !!resolving}>
-              {resolving
-                ? resolving.total > 1
-                  ? `Analizando enlaces… ${resolving.done} de ${resolving.total}`
-                  : "Analizando enlace…"
-                : preview
-                  ? "Añadir a la vista previa"
-                  : "Añadir a la cola"}
+            <button type="submit" disabled={!url.trim() || (!searching && (!outputDir || !!resolving))}>
+              {searching
+                ? "Buscar"
+                : resolving
+                  ? resolving.total > 1
+                    ? `Analizando enlaces… ${resolving.done} de ${resolving.total}`
+                    : "Analizando enlace…"
+                  : preview
+                    ? "Añadir a la vista previa"
+                    : "Añadir a la cola"}
             </button>
           </form>
+
+          {search && (
+            <SearchCard
+              search={search}
+              format={format}
+              downloads={downloads}
+              history={history}
+              canDownload={!!outputDir}
+              onKind={(kind) => runSearch(search.groups.map((g) => g.query), kind)}
+              onDownload={downloadSong}
+              onClose={closeSearch}
+            />
+          )}
 
           {preview && (
             <PreviewCard preview={preview} onChange={setPreview} onConfirm={confirmPreview} onDiscard={closePreview} />

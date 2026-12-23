@@ -78,6 +78,7 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 
 ## Otras funciones
 
+- **Buscar sin enlace**: escribe el nombre de una canción (o varias, una por línea) y descárgala desde los resultados de YouTube Music, con artista, álbum, duración y portada. «Canciones» es el audio oficial de los discos; «Vídeos», los videoclips, directos y versiones. Usa la API interna de YouTube Music, que no está documentada; si deja de responder, busca en YouTube con yt-dlp.
 - **Varios enlaces a la vez**: pégalos uno por línea (Mayús+Intro para saltar de línea) o arrástralos desde el navegador a la ventana.
 - **Portapapeles**: al volver a la app, si has copiado un enlace de YouTube, SoundCloud, Bandcamp… te ofrece añadirlo. Se desactiva en el pie de la ventana.
 - **Vídeo**: «Vídeo MP4 · 1080p» (H.264, se ve en cualquier sitio) y «Vídeo 4K · MKV» (máxima resolución), con subtítulos en español e inglés.
@@ -112,6 +113,7 @@ src/                   Frontend React
   App.tsx              Interfaz y lógica de la cola
   components/          Vista previa, cola, historial y miniaturas
   links.ts             Extraer enlaces de texto pegado, arrastrado o copiado
+  search.ts            Buscar canciones por nombre: tipos y llamada al backend
   preview.ts           Modelo de la vista previa con casillas
   downloads.ts         Tipos, presets, llamadas al backend y reducer de eventos
   history.ts           Historial y detección de duplicados
@@ -123,6 +125,7 @@ src/                   Frontend React
 src-tauri/src/
   download.rs          Lanza yt-dlp, parsea su progreso y lo envía por un Channel
   resolve.rs           Detecta si una URL es canción o playlist (yt-dlp --flat-playlist -J)
+  search.rs            Busca canciones por nombre en YouTube Music (o en YouTube con yt-dlp si falla)
   streaming.rs         Lee playlists, álbumes y canciones de Spotify (API o página pública) y Tidal (API)
   matcher.rs           Busca cada canción de Spotify/Tidal en YouTube Music y valora las candidatas
   cover.rs             Pone la carátula original con ffmpeg, sin recodificar
