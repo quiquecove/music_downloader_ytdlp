@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { PlaylistEntry, formatEta } from "../downloads";
+import { findSongs } from "../findSong";
 import { manualEntry } from "../streaming";
 
 /** "Título · Artista · 3:45 · +4 s · YouTube Music". `duration` es la de la canción original. */
@@ -19,50 +20,73 @@ export function entrySummary(entry: PlaylistEntry, duration: number | null): str
 interface Props {
   candidates: PlaylistEntry[];
   chosen: PlaylistEntry | null;
+  /** Texto con el que empieza la búsqueda a mano. */
+  query: string;
+  duration: number | null;
+  cookies: string;
   onChoose: (entry: PlaylistEntry) => void;
 }
 
-/** Elegir a mano la versión de YouTube: entre los resultados de la búsqueda o pegando un enlace. */
-export function MatchPicker({ candidates, chosen, onChoose }: Props) {
-  const [link, setLink] = useState("");
-  const pasted = manualEntry(link);
+/** Elegir a mano la versión de YouTube: de los resultados, buscando otro texto o pegando un enlace. */
+export function MatchPicker({ candidates, chosen, query, duration, cookies, onChoose }: Props) {
+  const [text, setText] = useState(query);
+  const [results, setResults] = useState<PlaylistEntry[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pasted = manualEntry(text);
+  const isLink = /^https?:\/\//i.test(text.trim());
+  const shown = results ?? candidates;
+
+  async function submit() {
+    if (pasted) return onChoose(pasted);
+    setSearching(true);
+    setError(null);
+    try {
+      setResults(await findSongs(text.trim(), cookies));
+    } catch (err) {
+      setError(String(err));
+    }
+    setSearching(false);
+  }
+
   return (
     <div className="match-picker">
-      {candidates.length > 0 && (
+      <form
+        className="match-link"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <input
+          type="text"
+          placeholder="Artista y título, o un enlace de YouTube"
+          aria-label="Buscar la canción o pegar un enlace de YouTube"
+          value={text}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => setText(e.currentTarget.value)}
+        />
+        <button type="submit" className="secondary" disabled={searching || !text.trim() || (isLink && !pasted)}>
+          {searching ? "Buscando…" : pasted ? "Usar enlace" : "Buscar"}
+        </button>
+      </form>
+      {error && <p className="error">No se ha podido buscar: {error}</p>}
+      {results?.length === 0 && <p className="hint">No hay resultados. Prueba con otro texto o pega un enlace.</p>}
+      {shown.length > 0 && (
         <ul>
-          {candidates.map((c) => (
+          {shown.map((c) => (
             <li key={c.url}>
               <button
                 type="button"
                 className={`link candidate ${c.url === chosen?.url ? "selected" : ""}`}
                 onClick={() => onChoose(c)}
               >
-                {c.title ?? c.url}
+                {entrySummary(c, duration)}
               </button>
             </li>
           ))}
         </ul>
       )}
-      <form
-        className="match-link"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!pasted) return;
-          onChoose(pasted);
-          setLink("");
-        }}
-      >
-        <input
-          type="url"
-          placeholder={candidates.length > 0 ? "O pega un enlace de YouTube" : "Pega un enlace de YouTube"}
-          aria-label="Enlace de YouTube"
-          value={link}
-          onChange={(e) => setLink(e.currentTarget.value)}
-        />
-        <button type="submit" className="secondary" disabled={!pasted}>
-          Usar
-        </button>
-      </form>
     </div>
   );
 }

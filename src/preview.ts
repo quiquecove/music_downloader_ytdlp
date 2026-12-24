@@ -246,8 +246,9 @@ export function setFollow(p: Preview, groupKey: string, follow: boolean): Previe
   return { ...p, groups: p.groups.map((g) => (g.key === groupKey ? { ...g, follow } : g)) };
 }
 
-/** Marca o desmarca canciones. Sin `index` afecta a todo el grupo. */
-export function setChecked(p: Preview, groupKey: string, checked: boolean, index?: number): Preview {
+/** Marca o desmarca canciones. Sin `index` (una o varias) afecta a todo el grupo. */
+export function setChecked(p: Preview, groupKey: string, checked: boolean, index?: number | number[]): Preview {
+  const only = index === undefined ? null : new Set([index].flat());
   return {
     ...p,
     groups: p.groups.map((g) =>
@@ -256,7 +257,7 @@ export function setChecked(p: Preview, groupKey: string, checked: boolean, index
         : {
             ...g,
             // Las canciones de Spotify/Tidal sin coincidencia en YouTube no se pueden marcar.
-            items: g.items.map((it, i) => ((index === undefined || i === index) && it.url ? { ...it, checked } : it)),
+            items: g.items.map((it, i) => ((!only || only.has(i)) && it.url ? { ...it, checked } : it)),
           },
     ),
   };

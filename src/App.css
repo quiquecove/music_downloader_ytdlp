@@ -887,8 +887,46 @@ button.inline-link {
   max-height: max(420px, calc(100vh - 300px));
 }
 
-.streaming-row {
+.streaming-row,
+.streaming-row.error {
+  margin: 0;
   padding-bottom: 6px;
+  color: inherit;
+}
+
+.streaming-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Título de cada bloque: se queda arriba mientras se recorren sus canciones. */
+.section-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 5px 10px;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+
+.streaming-list section + section .section-head {
+  border-top: 1px solid var(--border);
+}
+
+.section-head h3 {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.section-head button {
+  padding: 3px 10px;
+  font-size: 0.8rem;
 }
 
 .streaming-row .match {

@@ -80,6 +80,8 @@ import { PlayQueue } from "./components/PlayQueue";
 import { PlayerBar } from "./components/PlayerBar";
 import { FullPlayer } from "./components/FullPlayer";
 import { withAlternative } from "./alternatives";
+import { findVideo } from "./findSong";
+import { addUnresolved, unresolvedItems, unresolvedReason } from "./unresolved";
 import { useAlternatives } from "./useAlternatives";
 import { usePlayer } from "./usePlayer";
 import { scanLibrary } from "./library";
@@ -165,7 +167,7 @@ function App() {
   const [libraryDir, setLibraryDir] = useState(() => localStorage.getItem(LIBRARY_DIR_KEY) ?? "");
   const [libraryVersion, setLibraryVersion] = useState(0);
   const libraryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const { alternatives, search: searchAlternatives, choose, forget } = useAlternatives(cookies);
+  const { alternatives, search: searchAlternatives, seed, choose, forget } = useAlternatives(cookies);
   const player = usePlayer();
   const mini = useMiniPlayer(player);
   const [playbackSettings, setPlaybackSettings] = useState(false);
@@ -644,6 +646,51 @@ function App() {
     for (let w = 0; w < Math.min(MATCH_PARALLEL, jobs.length); w++) worker();
   }
 
+  /** Busca entre los vídeos las canciones que no están en YouTube Music. Lo encontrado queda por confirmar. */
+  function searchVideos(key: string, indexes: number[]) {
+    const group = preview?.groups.find((g) => g.key === key);
+    if (!preview || !group) return;
+    const { cookies } = preview;
+    const set = (i: number, fn: (m: StreamingMatch) => StreamingMatch) =>
+      setPreview((p) => p && updateItem(p, key, i, (it) => setStreamingMatch(it, fn(it.streaming!), history)));
+    const jobs = indexes.flatMap((i) => {
+      const m = group.items[i].streaming;
+      return m ? [{ i, track: m.track, failed: m.state === "error" }] : [];
+    });
+    setPreview((p) =>
+      jobs.reduce<Preview | null>(
+        (cur, { i }) =>
+          cur &&
+          updateItem(cur, key, i, (it) => setStreamingMatch(it, { ...it.streaming!, state: "searching", chosen: null })),
+        p,
+      ),
+    );
+    let next = 0;
+    const worker = async () => {
+      while (next < jobs.length && !closedGroups.current.has(key)) {
+        const { i, track, failed } = jobs[next++];
+        try {
+          if (failed) {
+            // La primera búsqueda no llegó a hacerse: antes de los vídeos se repite.
+            const result = await matchTrack(track, cookies);
+            if (result.best) {
+              set(i, (m) => (m.state !== "searching" ? m : applyMatch(m, result)));
+              continue;
+            }
+          }
+          const { chosen, candidates } = await findVideo(track, cookies);
+          // Si mientras tanto se ha elegido una a mano, no se pisa.
+          set(i, (m) =>
+            m.state !== "searching" ? m : { ...m, state: chosen ? "doubtful" : "none", chosen, candidates: [...candidates, ...m.candidates] },
+          );
+        } catch (err) {
+          set(i, (m) => (m.state !== "searching" ? m : { ...m, state: "error", error: String(err) }));
+        }
+      }
+    };
+    for (let w = 0; w < Math.min(MATCH_PARALLEL, jobs.length); w++) worker();
+  }
+
   /** Busca en segundo plano la versión oficial de los vídeos de la vista previa. */
   function searchOfficials(groups: PreviewGroup[], cookies: string) {
     for (const g of groups) {
@@ -721,6 +768,33 @@ function App() {
     );
   }
 
+  /**
+   * Las canciones de Spotify/Tidal sin resolver pasan a «pistas con error», para no perderlas al
+   * cerrar la vista previa. Las de una playlist guardada no: se quedan por revisar en ella.
+   */
+  function keepUnresolved(p: Preview) {
+    const groups = p.groups
+      .filter((g) => !(g.follow && g.url))
+      .map((g) => ({ ...g, items: unresolvedItems(g) }));
+    const items = groups.flatMap((g) => g.items);
+    if (items.length === 0) return;
+    const failed = toDownloads({
+      ...p,
+      groups: groups.map((g) => ({ ...g, items: g.items.map((i) => ({ ...i, url: "", checked: true })) })),
+    }).map((d, n): Download => ({ ...d, status: "error", error: unresolvedReason(items[n]) }));
+    seed(
+      Object.fromEntries(
+        failed.flatMap((d, n) => {
+          const m = items[n].streaming!;
+          return m.state === "doubtful"
+            ? [[d.id, { state: m.state, chosen: m.chosen, candidates: m.candidates }]]
+            : [];
+        }),
+      ),
+    );
+    setDownloads((list) => addUnresolved(list, failed));
+  }
+
   function closePreview() {
     preview?.groups.forEach((g) => closedGroups.current.add(g.key));
     setPreview(null);
@@ -731,6 +805,7 @@ function App() {
     const followed = preview.groups.filter((g) => g.follow && g.url);
     if (followed.length > 0) setPlaylists((list) => followed.reduce((l, g) => follow(l, g, preview), list));
     const items = toDownloads(preview);
+    keepUnresolved(preview);
     if (items.length > 0) enqueue(items);
     else if (followed.length > 0) showView("playlists");
     closePreview();
@@ -784,6 +859,8 @@ function App() {
   // Al reintentar se usa un id nuevo para que los eventos tardíos del intento anterior no lo pisen.
   // Si ahora hay un navegador elegido se usan sus cookies: es lo que arregla los errores de sesión.
   function retry(items: Download[], change: (d: Download) => Download = (d) => d) {
+    // Las que nunca han tenido enlace no se pueden reintentar: antes hay que elegirles una versión.
+    items = items.filter((d) => change(d).url);
     forget(items);
     for (const d of items) {
       const id = nextId.current++;
@@ -1062,7 +1139,13 @@ function App() {
           )}
 
           {preview && (
-            <PreviewCard preview={preview} onChange={setPreview} onConfirm={confirmPreview} onDiscard={closePreview} />
+            <PreviewCard
+              preview={preview}
+              onChange={setPreview}
+              onConfirm={confirmPreview}
+              onSearchVideos={searchVideos}
+              onDiscard={closePreview}
+            />
           )}
 
         </section>
@@ -1186,7 +1269,13 @@ function App() {
               onRemove={removeFailed}
               onReveal={reveal}
               onPlay={playFile}
-              alternatives={{ alternatives, onSearch: searchAlternatives, onChoose: choose, onReplace: replaceFailed }}
+              alternatives={{
+                alternatives,
+                onSearch: searchAlternatives,
+                onChoose: choose,
+                onReplace: replaceFailed,
+                cookies,
+              }}
             />
           )}
         </section>
