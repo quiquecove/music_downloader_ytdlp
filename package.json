@@ -1,12 +1,13 @@
 {
   "name": "music-downloader-desktop",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "test": "node --test tests/*.test.ts",
     "tauri": "tauri",
     "sidecars": "node scripts/fetch-sidecars.mjs"
   },

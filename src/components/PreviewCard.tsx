@@ -8,11 +8,13 @@ import {
   checkedCount,
   losslessFromLossy,
   setChecked,
+  setFollow,
   setStreamingMatch,
   toggleOfficial,
   updateItem,
 } from "../preview";
-import { SERVICE_NAME, StreamingMatch, manualEntry } from "../streaming";
+import { SERVICE_NAME, StreamingMatch } from "../streaming";
+import { MatchPicker, entrySummary } from "./MatchPicker";
 import { Thumb } from "./Thumb";
 
 interface Props {
@@ -25,6 +27,7 @@ interface Props {
 /** Vista previa antes de descargar: portada, duración y una casilla por canción. */
 export function PreviewCard({ preview, onChange, onConfirm, onDiscard }: Props) {
   const total = checkedCount(preview);
+  const saving = preview.groups.some((g) => g.follow && !g.saved);
   const lossy = losslessFromLossy(preview);
   const formatLabel = FORMATS.find((f) => f.value === preview.format)?.label;
 
@@ -37,6 +40,7 @@ export function PreviewCard({ preview, onChange, onConfirm, onDiscard }: Props) 
           organize={preview.organize}
           onToggle={(checked, i) => onChange(setChecked(preview, g.key, checked, i))}
           onOfficial={(i) => onChange(updateItem(preview, g.key, i, toggleOfficial))}
+          onFollow={(f) => onChange(setFollow(preview, g.key, f))}
           onMatch={(i, m) => onChange(updateItem(preview, g.key, i, (it) => setStreamingMatch(it, m)))}
         />
       ))}
@@ -62,8 +66,10 @@ export function PreviewCard({ preview, onChange, onConfirm, onDiscard }: Props) 
         <button type="button" className="secondary" onClick={onDiscard}>
           Descartar
         </button>
-        <button type="button" onClick={onConfirm} disabled={total === 0}>
-          Añadir {total} {total === 1 ? "canción" : "canciones"}
+        <button type="button" onClick={onConfirm} disabled={total === 0 && !saving}>
+          {total === 0 && saving
+            ? "Guardar playlist"
+            : `Añadir ${total} ${total === 1 ? "canción" : "canciones"}${saving ? " y guardar" : ""}`}
         </button>
       </div>
     </div>
@@ -75,10 +81,23 @@ interface GroupProps {
   organize: boolean;
   onToggle: (checked: boolean, index?: number) => void;
   onOfficial: (index: number) => void;
+  onFollow: (follow: boolean) => void;
   onMatch: (index: number, match: StreamingMatch) => void;
 }
 
-function Group({ group, organize, onToggle, onOfficial, onMatch }: GroupProps) {
+/** Guardar la playlist para bajar más adelante solo las canciones nuevas. */
+function Follow({ group, onFollow }: { group: PreviewGroup; onFollow: (follow: boolean) => void }) {
+  if (group.kind !== "playlist" || !group.url) return null;
+  if (group.saved) return <p className="hint">Guardada en «Playlists».</p>;
+  return (
+    <label className="inline check follow">
+      <input type="checkbox" checked={!!group.follow} onChange={(e) => onFollow(e.currentTarget.checked)} />
+      Guardar la playlist y bajar después solo las canciones nuevas
+    </label>
+  );
+}
+
+function Group({ group, organize, onToggle, onOfficial, onFollow, onMatch }: GroupProps) {
   const checked = group.items.filter((i) => i.checked).length;
   const downloaded = group.items.filter((i) => i.downloaded).length;
   const duration = group.items.reduce((s, i) => s + (i.duration ?? 0), 0);
@@ -117,6 +136,7 @@ function Group({ group, organize, onToggle, onOfficial, onMatch }: GroupProps) {
             </div>
           )}
         </div>
+        <Follow group={group} onFollow={onFollow} />
         {group.note && <p className="hint notice">{group.note}</p>}
         <ul className="preview-list streaming-list">
           {group.items.map((item, i) => (
@@ -190,6 +210,7 @@ function Group({ group, organize, onToggle, onOfficial, onMatch }: GroupProps) {
           </button>
         </div>
       </div>
+      <Follow group={group} onFollow={onFollow} />
       <ul className="preview-list">
         {group.items.map((item, i) => (
           <li key={`${item.url}|${i}`}>
@@ -238,17 +259,13 @@ function StreamingRow({
 }) {
   const m = item.streaming!;
   const [open, setOpen] = useState(false);
-  const [link, setLink] = useState("");
   const chosen = m.chosen;
-  const off = chosen?.duration != null && item.duration != null ? Math.round(chosen.duration - item.duration) : null;
 
   function choose(entry: PlaylistEntry) {
     onMatch({ ...m, state: "manual", chosen: entry });
     setOpen(false);
-    setLink("");
   }
 
-  const pasted = manualEntry(link);
   return (
     <li className={`streaming-row ${m.state}`}>
       <label className="preview-row">
@@ -274,15 +291,7 @@ function StreamingRow({
           {MATCH_LABEL[m.state] && <span className="match-state">{MATCH_LABEL[m.state]}</span>}
           {chosen && (
             <span className="title" title={chosen.url}>
-              {[
-                chosen.title ?? chosen.url,
-                chosen.artist,
-                chosen.duration != null && formatEta(chosen.duration),
-                off != null && Math.abs(off) >= 3 && `${off > 0 ? "+" : ""}${off} s`,
-                chosen.topic && "YouTube Music",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+              {entrySummary(chosen, item.duration)}
             </span>
           )}
           {m.state === "error" && m.error && <span className="title">{m.error}</span>}
@@ -293,42 +302,7 @@ function StreamingRow({
           </button>
         )}
       </div>
-      {open && (
-        <div className="match-picker">
-          {m.candidates.length > 0 && (
-            <ul>
-              {m.candidates.map((c) => (
-                <li key={c.url}>
-                  <button
-                    type="button"
-                    className={`link candidate ${c.url === chosen?.url ? "selected" : ""}`}
-                    onClick={() => choose(c)}
-                  >
-                    {c.title ?? c.url}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <form
-            className="match-link"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (pasted) choose(pasted);
-            }}
-          >
-            <input
-              type="url"
-              placeholder="O pega un enlace de YouTube"
-              value={link}
-              onChange={(e) => setLink(e.currentTarget.value)}
-            />
-            <button type="submit" className="secondary" disabled={!pasted}>
-              Usar
-            </button>
-          </form>
-        </div>
-      )}
+      {open && <MatchPicker candidates={m.candidates} chosen={chosen} onChoose={choose} />}
     </li>
   );
 }

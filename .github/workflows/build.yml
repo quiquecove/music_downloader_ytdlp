@@ -38,6 +38,7 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - run: npm ci
       - run: npm run build
+      - run: npm test
       - name: Sidecars
         run: node scripts/fetch-sidecars.mjs x86_64-unknown-linux-gnu
       - name: Tests de Rust
@@ -50,11 +51,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Los dos de macOS se compilan en máquinas Intel: GitHub casi nunca tiene libres las de
+          # Apple Silicon (macos-latest) y cancela el trabajo a los 15 minutos sin empezarlo.
           - name: macOS (Apple Silicon)
-            os: macos-latest
+            os: macos-26-intel
             target: aarch64-apple-darwin
           - name: macOS (Intel)
-            os: macos-latest
+            os: macos-26-intel
             target: x86_64-apple-darwin
           - name: Windows
             os: windows-latest
@@ -123,7 +126,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # Un Mac Intel no puede ejecutar binarios de Apple Silicon: ese ffmpeg sale del mismo script
+      # y con las mismas opciones que el de Intel, y se prueba después en «Probar en Apple Silicon».
       - name: Prueba del ffmpeg mínimo con yt-dlp (los cinco presets)
+        if: matrix.target != 'aarch64-apple-darwin'
         run: python tests/smoke_ffmpeg.py ${{ matrix.target }}
 
       - name: Compilar y publicar borrador de release
@@ -148,6 +154,19 @@ jobs:
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: npm run tauri build -- --target ${{ matrix.target }}
 
+      # En Apple Silicon no arranca nada sin firma (aunque sea ad hoc) ni de otra arquitectura.
+      - name: Comprobar arquitectura y firma (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          app="src-tauri/target/${{ matrix.target }}/release/bundle/macos/Music Downloader.app"
+          arch=${{ startsWith(matrix.target, 'aarch64') && 'arm64' || 'x86_64' }}
+          for bin in "$app"/Contents/MacOS/*; do
+            echo "$(basename "$bin"): $(lipo -archs "$bin")"
+            lipo "$bin" -verify_arch "$arch"
+            codesign --verify --strict "$bin"
+          done
+          codesign --verify --deep --strict "$app"
+
       - name: Subir instaladores
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/upload-artifact@v4
@@ -161,3 +180,44 @@ jobs:
             src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
           if-no-files-found: error
           retention-days: 14
+
+  # El instalador de Apple Silicon se compila en un Mac Intel, que no puede ejecutarlo. Aquí se
+  # abre y se prueba en un Apple Silicon de verdad, si GitHub tiene alguno libre.
+  prueba-apple-silicon:
+    name: Probar en Apple Silicon
+    needs: build
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      TARGET: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: music-downloader-aarch64-apple-darwin
+          path: instalador
+      - name: Instalar la app
+        run: |
+          dmg="$(find instalador -name '*.dmg' | head -1)"
+          hdiutil attach "$dmg" -nobrowse -mountpoint /tmp/dmg
+          cp -R "/tmp/dmg/Music Downloader.app" "$RUNNER_TEMP/"
+          hdiutil detach /tmp/dmg
+          mkdir -p src-tauri/binaries
+          for bin in yt-dlp ffmpeg ffprobe deno; do
+            cp "$RUNNER_TEMP/Music Downloader.app/Contents/MacOS/$bin" "src-tauri/binaries/$bin-$TARGET"
+          done
+          src-tauri/binaries/deno-$TARGET --version
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prueba del ffmpeg mínimo con yt-dlp (los cinco presets)
+        run: python tests/smoke_ffmpeg.py $TARGET
+      - name: Abrir la app
+        run: |
+          "$RUNNER_TEMP/Music Downloader.app/Contents/MacOS/music-downloader-desktop" > app.log 2>&1 &
+          pid=$!
+          sleep 15
+          cat app.log
+          kill -0 $pid
+          kill $pid

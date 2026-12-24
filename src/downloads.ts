@@ -106,12 +106,16 @@ export interface Download {
   organize?: boolean;
   /** Artista y título para completar los metadatos con MusicBrainz (null = no buscar). */
   lookup?: { artist: string; title: string; duration: number | null } | null;
+  /** Artista, título y duración, para buscar otra versión si el enlace falla (null = no se saben). */
+  song?: { artist: string; title: string; duration: number | null } | null;
   /** Metadatos de Spotify/Tidal: mandan sobre los de YouTube (MusicBrainz solo completa lo que falte). */
   tags?: Tags | null;
   /** Carátula original de Spotify/Tidal, que sustituye a la miniatura de YouTube. */
   cover?: string | null;
   /** Audio de origen, p. ej. "Opus 160 kbps". */
   source?: string | null;
+  /** Playlist guardada de la que viene y clave de la canción en ella (ver playlists.ts). */
+  sync?: { playlist: string; key: string } | null;
   status: DownloadStatus;
   percent: number | null;
   speed: number | null;
@@ -205,8 +209,10 @@ export function newDownload(
         | "organize"
         | "source"
         | "lookup"
+        | "song"
         | "tags"
         | "cover"
+        | "sync"
       >
     >,
 ): Download {

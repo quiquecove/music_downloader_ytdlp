@@ -13,8 +13,10 @@ import {
   trackArtist,
 } from "../library";
 import type { Player } from "../usePlayer";
+import type { Transfer } from "../useTransfer";
 import { Icon } from "./Icon";
 import { Thumb } from "./Thumb";
+import { TransferView } from "./TransferView";
 
 type Mode = "albums" | "folders" | "songs";
 const MODES: { value: Mode; label: string }[] = [
@@ -30,16 +32,20 @@ interface Props {
   /** Cambia cada vez que termina una descarga, para volver a leer la carpeta. */
   version: number;
   player: Player;
+  /** Copia de música al móvil. */
+  transfer: Transfer;
   onChooseFolder: () => void;
 }
 
-export function LibraryView({ dir, version, player, onChooseFolder }: Props) {
+export function LibraryView({ dir, version, player, transfer, onChooseFolder }: Props) {
   const [tracks, setTracks] = useState<Track[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<Mode>(() => (localStorage.getItem("libraryMode") as Mode) || "albums");
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  /** "Pasar al móvil" abierto, con la playlist o el disco que sale marcado (null = ninguno). */
+  const [transferring, setTransferring] = useState<{ initial: string | null } | null>(null);
   const [limit, setLimit] = useState(PAGE);
   const [reload, setReload] = useState(0);
 
@@ -77,6 +83,25 @@ export function LibraryView({ dir, version, player, onChooseFolder }: Props) {
 
   const all = tracks ?? [];
 
+  if (transferring && all.length > 0) {
+    return (
+      <section className="list library">
+        <TransferView
+          tracks={all}
+          library={dir}
+          transfer={transfer}
+          initial={transferring.initial}
+          onBack={() => setTransferring(null)}
+        />
+      </section>
+    );
+  }
+
+  const openTransfer = (initial: string | null) => {
+    if (!transfer.running) transfer.clear();
+    setTransferring({ initial });
+  };
+
   return (
     <section className="list library">
       <div className="toolbar">
@@ -96,6 +121,18 @@ export function LibraryView({ dir, version, player, onChooseFolder }: Props) {
           title="Volver a leer la carpeta"
         >
           <Icon name="refresh" size={16} />
+        </button>
+        <button
+          type="button"
+          className="secondary icon-text"
+          disabled={all.length === 0}
+          onClick={() => openTransfer(null)}
+          title="Copiar playlists o discos a un USB o a una carpeta sincronizada"
+        >
+          <Icon name="phone" size={16} />
+          {transfer.running && transfer.progress
+            ? `Pasando… ${transfer.progress.done} de ${transfer.progress.total}`
+            : "Pasar al móvil"}
         </button>
         <button
           type="button"
@@ -143,7 +180,12 @@ export function LibraryView({ dir, version, player, onChooseFolder }: Props) {
       )}
 
       {selected && (
-        <CollectionDetail collection={selected} player={player} onBack={() => setOpen(null)} />
+        <CollectionDetail
+          collection={selected}
+          player={player}
+          onBack={() => setOpen(null)}
+          onTransfer={() => openTransfer(selected.key)}
+        />
       )}
 
       {!selected && mode === "albums" && all.length > 0 && (
@@ -242,7 +284,14 @@ function CollectionButtons({ collection: g, player, compact }: { collection: Col
   );
 }
 
-function CollectionDetail({ collection: g, player, onBack }: { collection: Collection; player: Player; onBack: () => void }) {
+interface DetailProps {
+  collection: Collection;
+  player: Player;
+  onBack: () => void;
+  onTransfer: () => void;
+}
+
+function CollectionDetail({ collection: g, player, onBack, onTransfer }: DetailProps) {
   return (
     <div className="collection">
       <button type="button" className="secondary icon-text back" onClick={onBack}>
@@ -267,6 +316,9 @@ function CollectionDetail({ collection: g, player, onBack }: { collection: Colle
             </button>
             <button type="button" className="secondary icon-text" onClick={() => player.add(g.tracks)} title="Añadir al final de la cola">
               <Icon name="add" size={16} /> A la cola
+            </button>
+            <button type="button" className="secondary icon-text" onClick={onTransfer} title="Copiar a un USB o a una carpeta sincronizada">
+              <Icon name="phone" size={16} /> Pasar al móvil
             </button>
           </div>
         </div>

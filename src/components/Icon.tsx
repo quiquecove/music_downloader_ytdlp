@@ -1,5 +1,6 @@
 /** Iconos del reproductor (SVG de 24×24, del color del texto). */
 const PATHS = {
+  phone: "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm0 3v12h8V5H8Zm3 13.2v1.6h2v-1.6h-2Z",
   play: "M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z",
   pause: "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z",
   next: "M5 6.2v11.6a.8.8 0 0 0 1.2.7L15 13v4.8h2.5V6.2H15V11L6.2 5.5a.8.8 0 0 0-1.2.7Z",
@@ -17,6 +18,8 @@ const PATHS = {
   back: "M15.4 5 8.4 12l7 7 1.4-1.4L11.2 12l5.6-5.6L15.4 5Z",
   expand: "M4 4h6v2H7.4l3.3 3.3-1.4 1.4L6 7.4V10H4V4Zm10 0h6v6h-2V7.4l-3.3 3.3-1.4-1.4L16.6 6H14V4ZM9.3 13.3l1.4 1.4L7.4 18H10v2H4v-6h2v2.6l3.3-3.3Zm5.4 0 3.3 3.3V14h2v6h-6v-2h2.6l-3.3-3.3 1.4-1.4Z",
   collapse: "M9 3h2v8H3V9h4.6L3.3 4.7l1.4-1.4L9 7.6V3Zm10.7.3 1.4 1.4L16.4 9H21v2h-8V3h2v4.6l4.7-4.3ZM3 13h8v8H9v-4.6l-4.3 4.3-1.4-1.4L7.6 15H3v-2Zm10 0h8v2h-4.6l4.3 4.3-1.4 1.4-4.3-4.3V21h-2v-8Z",
+  pip: "M3 5h18v14H3V5Zm2 2v10h14V7H5Zm6 4h7v5h-7v-5Z",
+  settings: "M4 6h9v2H4V6Zm13 0h3v2h-3V6Zm-3-2h2v6h-2V4ZM4 16h3v2H4v-2Zm7 0h9v2h-9v-2Zm-3-2h2v6H8v-6Z",
   refresh: "M17.6 6.4A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.8-4.2L13 11h7V4l-2.4 2.4Z",
 } as const;
 

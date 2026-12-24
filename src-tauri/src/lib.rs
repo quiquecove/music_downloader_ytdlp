@@ -1,15 +1,21 @@
 mod cover;
 mod download;
 mod library;
+mod loudness;
 mod matcher;
 mod musicbrainz;
 mod resolve;
+mod search;
 mod streaming;
+mod transfer;
 mod updater;
+
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(transfer::Transfer::default())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -18,20 +24,36 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .register_asynchronous_uri_scheme_protocol("cover", library::cover_protocol)
+        // El mini reproductor no tiene sentido sin la ventana principal (es la que suena):
+        // si se cierra la principal, se cierra también y la app termina.
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(mini) = window.app_handle().get_webview_window("mini") {
+                    let _ = mini.close();
+                }
+            }
+        })
         .manage(download::Downloads::default())
+        .manage(loudness::LoudnessCache::default())
         .invoke_handler(tauri::generate_handler![
             download::default_output_dir,
             download::start_download,
             download::cancel_download,
             resolve::resolve_url,
             resolve::search_music,
+            search::search_songs,
             streaming::fetch_streaming,
             matcher::match_track,
             updater::ytdlp_version,
             updater::update_ytdlp,
+            transfer::transfer_plan,
+            transfer::transfer_start,
+            transfer::transfer_cancel,
+            transfer::transfer_open,
             library::library_scan,
             library::library_tracks,
             library::player_fallback,
+            loudness::track_loudness,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

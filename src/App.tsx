@@ -25,10 +25,13 @@ import {
   updateYtdlp,
   ytdlpVersion,
 } from "./downloads";
+import { useTransfer } from "./useTransfer";
+import { describeSummary } from "./transfer";
 import { checkAppUpdate, installAppUpdate } from "./appUpdate";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { HistoryEntry, addEntry, loadHistory, mediaKey, saveHistory } from "./history";
-import { clipboardLinks, linksFromInput } from "./links";
+import { clipboardLinks, linksFromInput, songQueries } from "./links";
+import { Search, SearchGroup, SearchKind, Song, searchSongs } from "./search";
 import {
   Preview,
   PreviewGroup,
@@ -53,21 +56,39 @@ import {
   matchTrack,
   toTags,
 } from "./streaming";
+import {
+  SavedPlaylist,
+  addReview,
+  follow,
+  loadPlaylists,
+  markSeen,
+  planSync,
+  playlistId,
+  savePlaylists,
+  trackKey,
+} from "./playlists";
 import { loadSettings, saveSettings } from "./settings";
 import { Theme, applyTheme, loadTheme } from "./theme";
 import { HistoryList } from "./components/HistoryList";
 import { InfoView } from "./components/InfoView";
 import { PreviewCard } from "./components/PreviewCard";
 import { QueueList } from "./components/QueueList";
+import { SearchCard } from "./components/SearchCard";
 import { LibraryView } from "./components/LibraryView";
+import { PlaylistsView } from "./components/PlaylistsView";
 import { PlayQueue } from "./components/PlayQueue";
 import { PlayerBar } from "./components/PlayerBar";
 import { FullPlayer } from "./components/FullPlayer";
+import { withAlternative } from "./alternatives";
+import { useAlternatives } from "./useAlternatives";
 import { usePlayer } from "./usePlayer";
+import { scanLibrary } from "./library";
+import { useMiniPlayer } from "./miniPlayer";
 import "./App.css";
 
 const TABS: { value: View; label: string }[] = [
   { value: "queue", label: "Descargas" },
+  { value: "playlists", label: "Playlists" },
   { value: "library", label: "Biblioteca" },
   { value: "playing", label: "Reproduciendo" },
   { value: "history", label: "Historial" },
@@ -84,10 +105,12 @@ const THEMES: { value: Theme; label: string }[] = [
 const RESOLVE_PARALLEL = 3;
 /** Canciones de Spotify/Tidal que se buscan a la vez en YouTube Music. */
 const MATCH_PARALLEL = 3;
+/** Nombres que se buscan a la vez al escribir varios. */
+const SEARCH_PARALLEL = 3;
 const LAST_CLIPBOARD_KEY = "lastClipboardLinks";
 const LIBRARY_DIR_KEY = "libraryDir";
 
-type View = "queue" | "library" | "playing" | "history" | "info";
+type View = "queue" | "playlists" | "library" | "playing" | "history" | "info";
 
 const saved = loadSettings();
 const restoredQueue = loadQueue();
@@ -120,19 +143,32 @@ function App() {
   /** Progreso de la instalación (undefined = no se está instalando). */
   const [installing, setInstalling] = useState<number | null | undefined>(undefined);
   const [theme, setTheme] = useState<Theme>(loadTheme);
+  const transfer = useTransfer((s) => {
+    if (!s.cancelled) notify(s.stopped ? "No se ha terminado de pasar la música" : "Música pasada", s.stopped ?? describeSummary(s));
+  });
   const [concurrency, setConcurrency] = useState(saved.concurrency ?? 3);
   const [resolving, setResolving] = useState<{ done: number; total: number } | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [search, setSearch] = useState<Search | null>(null);
+  /** Cambia con cada búsqueda, para descartar las respuestas de la anterior. */
+  const searchId = useRef(0);
   const [clipboardOffer, setClipboardOffer] = useState<string[] | null>(null);
   const [dragging, setDragging] = useState(false);
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
+  const [playlists, setPlaylists] = useState<SavedPlaylist[]>(loadPlaylists);
+  /** Playlists que se están sincronizando, con lo que hace cada una. */
+  const [syncing, setSyncing] = useState<Record<string, string>>({});
+  const syncRunning = useRef(false);
   const [view, setView] = useState<View>("queue");
   /** Pestaña a la que vuelve el botón de la cola del reproductor. */
   const [lastView, setLastView] = useState<View>("library");
   const [libraryDir, setLibraryDir] = useState(() => localStorage.getItem(LIBRARY_DIR_KEY) ?? "");
   const [libraryVersion, setLibraryVersion] = useState(0);
   const libraryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const { alternatives, search: searchAlternatives, choose, forget } = useAlternatives(cookies);
   const player = usePlayer();
+  const mini = useMiniPlayer(player);
+  const [playbackSettings, setPlaybackSettings] = useState(false);
   const [fullPlayer, setFullPlayer] = useState(false);
   const closeFullPlayer = useCallback(() => setFullPlayer(false), []);
   const nextId = useRef(Math.max(0, ...restoredQueue.map((d) => d.id)) + 1);
@@ -144,8 +180,12 @@ function App() {
   // Para leer la vista previa actual después de esperar a yt-dlp (el usuario puede haberla tocado).
   const previewRef = useRef(preview);
   previewRef.current = preview;
+  // Igual para sincronizar playlists, que pasa un buen rato esperando a yt-dlp.
+  const latest = useRef({ playlists, history, downloads });
+  latest.current = { playlists, history, downloads };
 
   useEffect(() => saveHistory(history), [history]);
+  useEffect(() => savePlaylists(playlists), [playlists]);
   useEffect(() => applyTheme(theme), [theme]);
   useEffect(
     () =>
@@ -163,6 +203,13 @@ function App() {
     [format, outputDir, cookies, concurrency, watchClipboard, organize, preferOfficial, musicbrainz, credentials],
   );
   useEffect(() => saveQueue(downloads), [downloads]);
+  // "Al acabar la cola, seguir con la biblioteca": de la misma carpeta que muestra la pestaña.
+  const setLibrarySource = player.setLibrarySource;
+  useEffect(() => {
+    const dir = libraryDir || outputDir;
+    setLibrarySource(dir ? () => scanLibrary(dir) : null);
+  }, [libraryDir, outputDir, setLibrarySource]);
+
   useEffect(() => {
     if (libraryDir) localStorage.setItem(LIBRARY_DIR_KEY, libraryDir);
     else localStorage.removeItem(LIBRARY_DIR_KEY);
@@ -286,6 +333,8 @@ function App() {
         if (ev.event === "finished") {
           batch.current.done++;
           remember(d, ev.data.path);
+          const { sync } = d;
+          if (sync) setPlaylists((list) => markSeen(list, sync.playlist, [sync.key]));
           // La biblioteca se vuelve a leer cuando acaba una tanda (no con cada canción).
           clearTimeout(libraryTimer.current);
           libraryTimer.current = setTimeout(() => setLibraryVersion((v) => v + 1), 2000);
@@ -296,7 +345,7 @@ function App() {
   }, [downloads, concurrency]);
 
   /** Añade a la cola, sin repetir lo que ya está pendiente o descargándose (ni dentro del propio lote). */
-  function enqueue(items: Download[]) {
+  function enqueue(items: Download[], show = true) {
     setDownloads((list) => {
       const seen = new Set(
         list.filter((d) => d.status === "queued" || isActive(d)).map((d) => queueKey(d.url, d.format)),
@@ -309,7 +358,7 @@ function App() {
       });
       return [...list, ...fresh];
     });
-    showView("queue");
+    if (show) showView("queue");
   }
 
   async function chooseFolder() {
@@ -317,11 +366,68 @@ function App() {
     if (typeof dir === "string") setOutputDir(dir);
   }
 
+  /** Lo que se escribe o se suelta en la ventana: enlaces para añadir o nombres para buscar. */
+  function addInput(text: string) {
+    const queries = songQueries(text);
+    if (queries.length === 0) {
+      addLinks(text);
+      return;
+    }
+    // Para vídeo se empieza por los videoclips: las canciones son audio con una imagen fija.
+    runSearch(queries, search?.kind ?? (isVideo(format) ? "videos" : "songs"));
+    // En ventanas pequeñas los resultados quedan por debajo del formulario.
+    setTimeout(() => document.querySelector(".search")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }
+
+  async function runSearch(queries: string[], kind: SearchKind) {
+    const id = ++searchId.current;
+    setSearch({ kind, groups: queries.map((query) => ({ query, results: null })) });
+    const set = (i: number, fields: Partial<SearchGroup>) => {
+      if (searchId.current !== id) return;
+      setSearch((s) => s && { ...s, groups: s.groups.map((g, j) => (j === i ? { ...g, ...fields } : g)) });
+    };
+    let next = 0;
+    const worker = async () => {
+      while (next < queries.length && searchId.current === id) {
+        const i = next++;
+        try {
+          set(i, { results: await searchSongs(queries[i], kind, cookies) });
+        } catch (err) {
+          set(i, { error: String(err) });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(SEARCH_PARALLEL, queries.length) }, worker));
+  }
+
+  function closeSearch() {
+    searchId.current++;
+    setSearch(null);
+  }
+
+  function downloadSong(song: Song) {
+    enqueue([
+      newDownload(nextId.current++, {
+        url: song.url,
+        title: song.title,
+        artist: song.artist,
+        thumbnail: song.thumbnail,
+        organize,
+        lookup: musicbrainz && !isVideo(format) ? lookupQuery(song) : null,
+        song: lookupQuery(song),
+        format,
+        outputDir,
+        cookies,
+      }),
+    ]);
+  }
+
   /**
    * Analiza uno o varios enlaces con yt-dlp (sin descargar) y prepara la vista previa.
    * Un único enlace a una canción nueva va directo a la cola; lo demás pide confirmación.
+   * Con `save` (desde «Playlists») solo valen playlists, y salen marcadas para guardarse.
    */
-  async function addLinks(text: string) {
+  async function addLinks(text: string, save = false) {
     const links = linksFromInput(text);
     if (links.length === 0 || !outputDir || resolving) return;
 
@@ -334,9 +440,10 @@ function App() {
         const i = next++;
         try {
           const key = `g${groupId.current++}`;
-          groups[i] = isStreamingUrl(links[i])
-            ? toStreamingGroup(key, await fetchStreaming(links[i], credentials))
-            : toGroup(key, await resolveUrl(links[i], cookies), history);
+          const group = await readLink(key, links[i], cookies);
+          if (save && group.kind !== "playlist") throw "Es una canción suelta, no una playlist";
+          const saved = latest.current.playlists.some((p) => p.id === playlistId(links[i]));
+          groups[i] = { ...group, url: links[i], saved, follow: group.kind === "playlist" && (save || saved) };
         } catch (err) {
           errors.push({ url: links[i], message: String(err) });
         }
@@ -369,9 +476,138 @@ function App() {
     } else {
       enqueue(toDownloads(result));
     }
-    if (errors.length < links.length) setUrl("");
+    if (errors.length < links.length && !save) setUrl("");
+    if (save) revealPreview();
     if (current || needsConfirmation(result)) searchOfficials(result.groups, cookies);
     matchStreaming(result.groups, cookies);
+  }
+
+  /** Lee un enlace, de Spotify/Tidal o de cualquier web de yt-dlp. */
+  async function readLink(key: string, link: string, cookies: string): Promise<PreviewGroup> {
+    return isStreamingUrl(link)
+      ? toStreamingGroup(key, await fetchStreaming(link, credentials))
+      : toGroup(key, await resolveUrl(link, cookies), latest.current.history);
+  }
+
+  /** La vista previa sale encima de las pestañas: en ventanas pequeñas puede quedar fuera de la vista. */
+  function revealPreview() {
+    setTimeout(() => document.querySelector(".preview")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  }
+
+  const changePlaylist = (id: string, fn: (p: SavedPlaylist) => SavedPlaylist) =>
+    setPlaylists((list) => list.map((p) => (p.id === id ? fn(p) : p)));
+
+  /** Sincroniza playlists guardadas, de una en una. */
+  async function syncPlaylists(ids: string[]) {
+    if (syncRunning.current) return;
+    syncRunning.current = true;
+    setSyncing(Object.fromEntries(ids.map((id) => [id, "En espera…"])));
+    for (const id of ids) {
+      try {
+        await syncPlaylist(id);
+      } catch (err) {
+        changePlaylist(id, (p) => ({ ...p, error: err instanceof Error ? err.message : String(err) }));
+      }
+      setSyncing(({ [id]: _, ...rest }) => rest);
+    }
+    syncRunning.current = false;
+  }
+
+  /** Lee la playlist y pone en cola solo las canciones que no se habían visto. */
+  async function syncPlaylist(id: string) {
+    const find = () => latest.current.playlists.find((p) => p.id === id);
+    const step = (text: string) => setSyncing((s) => ({ ...s, [id]: text }));
+    const start = find();
+    if (!start) return;
+    step("Leyendo la playlist…");
+    const useCookies = cookies || start.cookies;
+    const group = await readLink(`s${groupId.current++}`, start.url, useCookies);
+    if (group.kind !== "playlist") throw "El enlace ya no lleva a una playlist";
+    const current = find(); // Se ha podido cambiar o quitar mientras se leía.
+    if (!current) return;
+    const { fresh, playlist } = planSync(current, group, latest.current.history, latest.current.downloads);
+    changePlaylist(id, () => playlist);
+
+    // Las de Spotify/Tidal se buscan en YouTube Music; solo se bajan solas las que encajan seguro.
+    const items = [...fresh];
+    const jobs = fresh.flatMap((item, i) => (item.streaming ? [i] : []));
+    let next = 0;
+    let matched = 0;
+    const worker = async () => {
+      while (next < jobs.length && find()) {
+        const i = jobs[next++];
+        const m = fresh[i].streaming!;
+        step(`Buscando en YouTube Music… ${matched + 1} de ${jobs.length}`);
+        const match = await matchTrack(m.track, useCookies)
+          .then((r) => applyMatch(m, r))
+          .catch((err): StreamingMatch => ({ ...m, state: "error", error: String(err) }));
+        items[i] = setStreamingMatch(fresh[i], match, latest.current.history);
+        matched++;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(MATCH_PARALLEL, jobs.length) }, worker));
+
+    const p = find();
+    if (!p) return;
+    // Mientras se buscaban, el usuario ha podido poner alguna en cola desde «Revisar».
+    const taken = new Set(latest.current.downloads.flatMap((d) => (d.sync?.playlist === id ? [d.sync.key] : [])));
+    const left = items.filter((i) => !taken.has(trackKey(i)) && !p.seen.includes(trackKey(i)));
+    const owned = left.filter((i) => !i.checked && i.downloaded);
+    const review = left.filter((i) => !i.checked && !i.downloaded);
+    setPlaylists((list) => markSeen(list, id, owned.map(trackKey)));
+    if (review.length > 0) changePlaylist(id, (cur) => addReview(cur, review));
+    const queue = toDownloads({
+      ...p,
+      cookies: useCookies,
+      errors: [],
+      groups: [{ ...group, url: p.url, folder: p.folder, album: p.album, follow: true, items: left }],
+    });
+    if (queue.length > 0) enqueue(queue, false);
+  }
+
+  // Al abrir la app se sincronizan las playlists que lo tengan activado.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const ids = latest.current.playlists.filter((p) => p.auto).map((p) => p.id);
+      if (ids.length > 0) syncPlaylists(ids);
+    }, 4000);
+    return () => clearTimeout(t);
+  }, []);
+
+  /** Abre en la vista previa las canciones que no se pudieron elegir solas. */
+  function reviewPlaylist(p: SavedPlaylist) {
+    const group: PreviewGroup = {
+      key: `g${groupId.current++}`,
+      kind: "playlist",
+      title: p.title,
+      thumbnail: p.thumbnail,
+      folder: p.folder,
+      album: p.album,
+      service: p.service,
+      url: p.url,
+      follow: true,
+      saved: true,
+      items: p.review,
+    };
+    setPreview((cur) =>
+      !cur
+        ? { ...p, groups: [group], errors: [] }
+        : // Ya abierta en la vista previa: no se repite.
+          cur.groups.some((g) => g.url && playlistId(g.url) === p.id)
+          ? cur
+          : { ...cur, groups: [...cur.groups, group] },
+    );
+    revealPreview();
+  }
+
+  function removePlaylist(p: SavedPlaylist) {
+    if (!confirm(`¿Dejar de sincronizar «${p.title ?? p.url}»? Las canciones descargadas no se tocan.`)) return;
+    setPlaylists((list) => list.filter((x) => x.id !== p.id));
+  }
+
+  async function choosePlaylistFolder(p: SavedPlaylist) {
+    const dir = await open({ directory: true, defaultPath: p.outputDir || undefined });
+    if (typeof dir === "string") changePlaylist(p.id, (cur) => ({ ...cur, outputDir: dir }));
   }
 
   /**
@@ -438,6 +674,7 @@ function App() {
         .filter((i) => i.checked)
         .map((i) => {
           const s = i.streaming;
+          const sync = g.follow && g.url ? { playlist: playlistId(g.url), key: trackKey(i) } : null;
           if (s) {
             const t = s.track;
             return newDownload(nextId.current++, {
@@ -448,6 +685,7 @@ function App() {
               organize: p.organize,
               tags: toTags(t),
               cover: t.cover,
+              song: { artist: i.artist ?? "", title: t.title, duration: t.duration },
               // MusicBrainz solo hace falta si el servicio no da el álbum (Spotify sin claves).
               lookup:
                 p.musicbrainz && !isVideo(p.format) && !t.album
@@ -459,6 +697,7 @@ function App() {
               playlist: g.folder,
               index: i.index,
               album: g.album,
+              sync,
             });
           }
           return newDownload(nextId.current++, {
@@ -469,12 +708,14 @@ function App() {
             source: sourceLabel(i.source),
             organize: p.organize,
             lookup: p.musicbrainz && !isVideo(p.format) ? lookupQuery(i) : null,
+            song: lookupQuery(i),
             format: p.format,
             outputDir: p.outputDir,
             cookies: p.cookies,
             playlist: g.folder,
             index: i.index,
             album: g.album,
+            sync,
           });
         }),
     );
@@ -487,20 +728,24 @@ function App() {
 
   function confirmPreview() {
     if (!preview) return;
-    enqueue(toDownloads(preview));
+    const followed = preview.groups.filter((g) => g.follow && g.url);
+    if (followed.length > 0) setPlaylists((list) => followed.reduce((l, g) => follow(l, g, preview), list));
+    const items = toDownloads(preview);
+    if (items.length > 0) enqueue(items);
+    else if (followed.length > 0) showView("playlists");
     closePreview();
   }
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    addLinks(url);
+    addInput(url);
   }
 
-  // Intro añade; Mayús+Intro hace salto de línea para escribir varios enlaces.
+  // Intro añade o busca; Mayús+Intro hace salto de línea para escribir varias líneas.
   function onUrlKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      addLinks(url);
+      addInput(url);
     }
   }
 
@@ -521,7 +766,7 @@ function App() {
       .split(/\r?\n/)
       .filter((l) => !l.startsWith("#"))
       .join("\n");
-    if (links.trim()) addLinks(links);
+    if (links.trim()) addInput(links);
   }
 
   function cancel(d: Download) {
@@ -537,13 +782,28 @@ function App() {
   }
 
   // Al reintentar se usa un id nuevo para que los eventos tardíos del intento anterior no lo pisen.
-  function retry(d: Download) {
-    const id = nextId.current++;
-    update(d.id, (cur) => ({ ...requeue(cur), id }));
+  // Si ahora hay un navegador elegido se usan sus cookies: es lo que arregla los errores de sesión.
+  function retry(items: Download[], change: (d: Download) => Download = (d) => d) {
+    forget(items);
+    for (const d of items) {
+      const id = nextId.current++;
+      update(d.id, (cur) => ({ ...requeue(change(cur)), id, cookies: cookies || cur.cookies }));
+    }
   }
 
-  function retryFailed() {
-    downloads.filter((d) => d.status === "error" || d.status === "cancelled").forEach(retry);
+  /** Descarga las versiones elegidas en lugar de los enlaces que fallaron. */
+  function replaceFailed(items: Download[]) {
+    retry(items, (d) => {
+      const entry = alternatives[d.id]?.chosen;
+      return entry ? withAlternative(d, entry) : d;
+    });
+  }
+
+  function removeFailed(items: Download[]) {
+    if (items.length > 1 && !confirm(`¿Quitar de la lista ${items.length} pistas con error?`)) return;
+    forget(items);
+    const ids = new Set(items.map((d) => d.id));
+    setDownloads((list) => list.filter((d) => !ids.has(d.id)));
   }
 
   function redownload(entry: HistoryEntry) {
@@ -597,13 +857,19 @@ function App() {
   const running = count(["starting", "downloading", "processing"]);
   const queued = count(["queued"]);
   const done = count(["done"]);
-  const failed = count(["error", "cancelled"]);
+  const failed = count(["error"]);
+  const cancelled = count(["cancelled"]);
   const formatHint = FORMATS.find((f) => f.value === format)?.hint;
   const lines = url.split("\n").length;
+  const searching = songQueries(url).length > 0;
 
   return (
+    // La barra del reproductor va debajo de la zona con scroll, no encima: nunca tapa nada.
+    // (main no se reindenta para no mover todo el archivo).
+    <div className="shell">
+    <div className="scroll">
     <main
-      className={`app ${player.current ? "with-player" : ""}`}
+      className="app"
       onDragOver={onDragOver}
       onDragLeave={(e) => {
         if (e.currentTarget === e.target) setDragging(false);
@@ -620,7 +886,7 @@ function App() {
         <div>
           <h1>Music Downloader</h1>
           <p className="subtitle">
-            Pega o arrastra enlaces de canciones o playlists de YouTube, SoundCloud o cualquier web compatible con
+            Escribe el nombre de una canción, o pega o arrastra enlaces de canciones o playlists de YouTube, SoundCloud o cualquier web compatible con
             yt-dlp. De Spotify y Tidal se copian las listas buscando cada canción en YouTube Music.
           </p>
         </div>
@@ -697,7 +963,8 @@ function App() {
           <form className="card form" onSubmit={submit}>
             <textarea
               className="url"
-              placeholder="Enlace de una canción o de una playlist (puedes pegar varios, uno por línea)"
+              placeholder="Nombre de una canción, o enlace de una canción o playlist (varios, uno por línea)"
+              aria-label="Nombre o enlace"
               value={url}
               rows={Math.min(Math.max(lines, 1), 5)}
               onChange={(e) => setUrl(e.currentTarget.value)}
@@ -768,16 +1035,31 @@ function App() {
                 {cookies !== "safari" && cookies !== "firefox" && " En Mac te pedirá permiso del llavero la primera vez."}
               </p>
             )}
-            <button type="submit" disabled={!url.trim() || !outputDir || !!resolving}>
-              {resolving
-                ? resolving.total > 1
-                  ? `Analizando enlaces… ${resolving.done} de ${resolving.total}`
-                  : "Analizando enlace…"
-                : preview
-                  ? "Añadir a la vista previa"
-                  : "Añadir a la cola"}
+            <button type="submit" disabled={!url.trim() || (!searching && (!outputDir || !!resolving))}>
+              {searching
+                ? "Buscar"
+                : resolving
+                  ? resolving.total > 1
+                    ? `Analizando enlaces… ${resolving.done} de ${resolving.total}`
+                    : "Analizando enlace…"
+                  : preview
+                    ? "Añadir a la vista previa"
+                    : "Añadir a la cola"}
             </button>
           </form>
+
+          {search && (
+            <SearchCard
+              search={search}
+              format={format}
+              downloads={downloads}
+              history={history}
+              canDownload={!!outputDir}
+              onKind={(kind) => runSearch(search.groups.map((g) => g.query), kind)}
+              onDownload={downloadSong}
+              onClose={closeSearch}
+            />
+          )}
 
           {preview && (
             <PreviewCard preview={preview} onChange={setPreview} onConfirm={confirmPreview} onDiscard={closePreview} />
@@ -797,22 +1079,46 @@ function App() {
               >
                 {t.label}
                 {t.value === "queue" && downloads.length > 0 && ` (${downloads.length})`}
+                {t.value === "playlists" && playlists.length > 0 && ` (${playlists.length})`}
                 {t.value === "playing" && player.queue.length > 0 && ` (${player.queue.length})`}
                 {t.value === "history" && history.length > 0 && ` (${history.length})`}
               </button>
             ))}
           </nav>
 
+          {view === "playlists" && (
+            <PlaylistsView
+              playlists={playlists}
+              downloads={downloads}
+              syncing={syncing}
+              resolving={!!resolving}
+              onAdd={(link) => addLinks(link, true)}
+              onSync={syncPlaylists}
+              onChange={(id, fields) => changePlaylist(id, (p) => ({ ...p, ...fields }))}
+              onChooseFolder={choosePlaylistFolder}
+              onReview={reviewPlaylist}
+              onSkipReview={(p) => setPlaylists((list) => markSeen(list, p.id, p.review.map(trackKey)))}
+              onRemove={removePlaylist}
+            />
+          )}
+
           {view === "library" && (
             <LibraryView
               dir={libraryDir || outputDir}
               version={libraryVersion}
               player={player}
+              transfer={transfer}
               onChooseFolder={chooseLibraryFolder}
             />
           )}
 
-          {view === "playing" && <PlayQueue player={player} />}
+          {view === "playing" && (
+            <PlayQueue
+              player={player}
+              showSettings={playbackSettings}
+              onToggleSettings={() => setPlaybackSettings((v) => !v)}
+            />
+          )}
 
           {view === "info" && (
             <InfoView ytdlpVersion={ytdlp?.version ?? null} credentials={credentials} onCredentials={setCredentials} />
@@ -835,7 +1141,8 @@ function App() {
                   running && `${running} descargando`,
                   queued && `${queued} en cola`,
                   done && `${done} completadas`,
-                  failed && `${failed} con error o canceladas`,
+                  failed && `${failed} con error`,
+                  cancelled && `${cancelled} cancelada${cancelled === 1 ? "" : "s"}`,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -850,9 +1157,12 @@ function App() {
                   ))}
                 </select>
               </label>
-              {failed > 0 && (
-                <button className="secondary" onClick={retryFailed}>
-                  Reintentar
+              {cancelled > 0 && (
+                <button
+                  className="secondary"
+                  onClick={() => retry(downloads.filter((d) => d.status === "cancelled"))}
+                >
+                  Reintentar canceladas
                 </button>
               )}
               {(running > 0 || queued > 0) && (
@@ -860,7 +1170,7 @@ function App() {
                   Cancelar todo
                 </button>
               )}
-              {(done > 0 || downloads.some((d) => d.status === "cancelled")) && (
+              {(done > 0 || cancelled > 0) && (
                 <button className="secondary" onClick={clearFinished}>
                   Limpiar
                 </button>
@@ -869,7 +1179,15 @@ function App() {
           )}
 
           {view === "queue" && (
-            <QueueList downloads={downloads} onCancel={cancel} onRetry={retry} onReveal={reveal} onPlay={playFile} />
+            <QueueList
+              downloads={downloads}
+              onCancel={cancel}
+              onRetry={retry}
+              onRemove={removeFailed}
+              onReveal={reveal}
+              onPlay={playFile}
+              alternatives={{ alternatives, onSearch: searchAlternatives, onChoose: choose, onReplace: replaceFailed }}
+            />
           )}
         </section>
       </div>
@@ -898,14 +1216,23 @@ function App() {
         </label>
       </footer>
 
+    </main>
+    </div>
+
       <PlayerBar
         player={player}
         queueOpen={view === "playing"}
         onToggleQueue={() => setView(view === "playing" ? lastView : "playing")}
         onFullScreen={() => setFullPlayer(true)}
+        miniOpen={mini.open}
+        onToggleMini={mini.toggle}
+        onSettings={() => {
+          setPlaybackSettings(view !== "playing" || !playbackSettings);
+          setView("playing");
+        }}
       />
       {fullPlayer && <FullPlayer player={player} onClose={closeFullPlayer} />}
-    </main>
+    </div>
   );
 }
 

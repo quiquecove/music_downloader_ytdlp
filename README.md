@@ -78,19 +78,23 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 
 ## Otras funciones
 
+- **Buscar sin enlace**: escribe el nombre de una canción (o varias, una por línea) y descárgala desde los resultados de YouTube Music, con artista, álbum, duración y portada. «Canciones» es el audio oficial de los discos; «Vídeos», los videoclips, directos y versiones. Usa la API interna de YouTube Music, que no está documentada; si deja de responder, busca en YouTube con yt-dlp.
 - **Varios enlaces a la vez**: pégalos uno por línea (Mayús+Intro para saltar de línea) o arrástralos desde el navegador a la ventana.
 - **Portapapeles**: al volver a la app, si has copiado un enlace de YouTube, SoundCloud, Bandcamp… te ofrece añadirlo. Se desactiva en el pie de la ventana.
 - **Vídeo**: «Vídeo MP4 · 1080p» (H.264, se ve en cualquier sitio) y «Vídeo 4K · MKV» (máxima resolución), con subtítulos en español e inglés.
 - **Carpetas Artista/Álbum**: opción para guardar como `Artista/Álbum/NN - Canción`.
 - **Versión oficial**: al pegar un vídeo de YouTube busca su versión de YouTube Music ("- Topic") y te la ofrece.
 - **Playlists de Spotify y Tidal**: pega el enlace de una playlist, álbum o canción. La app lee la lista (título, artistas, álbum, carátula), busca cada canción en YouTube Music comparando título, artista y duración, y te enseña la coincidencia antes de descargar; las dudosas salen desmarcadas y puedes elegir otra o pegar un enlace de YouTube. El archivo lleva los metadatos y la carátula del original (la carátula en MP3, FLAC y ALAC/M4A). El audio es el de YouTube, no el de Spotify o Tidal. Spotify funciona sin claves con listas públicas (hasta 100 canciones, sin álbum); con un client ID/secret propio (Información › Playlists de Spotify y Tidal) lee listas enteras. Tidal necesita un client ID/secret gratuito de developer.tidal.com. Las playlists editoriales de Spotify y las privadas no se pueden leer.
+- **Playlists guardadas**: marca «Guardar la playlist» en la vista previa, o pega el enlace en la pestaña «Playlists». Al sincronizar se bajan solo las canciones añadidas desde la última vez, en la misma carpeta y siguiendo la numeración. Se puede hacer sola al abrir la app (activado al guardarla; se quita en cada playlist). No vuelve a bajar lo que ya tienes, lo que desmarcaste ni lo que has borrado del disco; lo que quites de Descargas sin haber terminado se vuelve a intentar. En Spotify y Tidal se bajan solas las canciones con coincidencia segura y el resto queda en «Revisar».
 - **MusicBrainz**: completa álbum, fecha, artista del álbum y número de pista si encuentra la canción con seguridad.
 - **Calidad de origen**: la vista previa muestra el códec y el bitrate reales y avisa si conviertes audio con pérdida a FLAC/ALAC/WAV.
 - **Vista previa**: playlists y lotes de enlaces muestran portada, artista y duración con una casilla por canción. Lo que ya tienes descargado aparece desmarcado.
+- **Pasar al móvil**: en «Biblioteca», copia playlists o discos a un USB, una tarjeta o una carpeta sincronizada (iCloud Drive, Google Drive, OneDrive, Syncthing). Por defecto se mantiene la calidad original; para ahorrar espacio se puede convertir a AAC o MP3 a 256, 192 o 128 kbps, con etiquetas y una portada más pequeña, sin tocar la biblioteca. Lo que ya ocupa menos se copia sin convertir y nunca se sube el bitrate por encima de lo que aporta el original. Cada playlist va en su carpeta con una lista `.m3u8` que guarda el orden. La siguiente vez solo se pasa lo nuevo o lo que ha cambiado: el destino lleva un `.music-downloader.json` con lo que puso la app. Si cambias de formato, la copia anterior se sustituye; los archivos que no puso la app no se tocan, y lo que quites de la biblioteca no se borra del móvil.
 - **Cookies del navegador**: para contenido que pide sesión, como YouTube Music Premium.
 - **Historial**: buscador de lo descargado y aviso si vuelves a bajar algo.
+- **Pistas con error**: las que fallan salen aparte, arriba de «Descargas», agrupadas por playlist o álbum y con el motivo. Se reintentan o se quitan una a una o todas juntas. Al reintentar se usan las cookies del navegador elegido en ese momento. Si el enlace ya no sirve (borrado, privado, bloqueado en tu país…), «Buscar otra versión» busca la canción en YouTube Music y la descarga con el mismo número y en la misma carpeta; también puedes pegar otro enlace.
 - **Cola persistente**: si cierras la app a medias, la cola se retoma al abrirla.
-- **Reproductor**: pestaña «Biblioteca» con la carpeta de música por discos (etiquetas), playlists/carpetas o canciones, con buscador. Reproduce un disco o una playlist, en orden o en aleatorio, o «Aleatorio de todo» con la carpeta entera. Cola de reproducción editable («Reproduciendo»): arrastrar para reordenar, quitar, «a continuación» o «al final», repetir una o todas, y se recuerda al cerrar. Modo pantalla completa (botón de la barra o clic en la portada; Esc para salir) con portada grande, controles y lo siguiente de la cola. Espacio pausa; las teclas multimedia del teclado y el centro de control del sistema también funcionan. Si el sistema no sabe reproducir un formato (ALAC en Windows, Opus en un macOS antiguo), se convierte a AAC en la caché la primera vez. Las descargas terminadas y el historial tienen botón «Escuchar».
+- **Reproductor**: pestaña «Biblioteca» con la carpeta de música por discos (etiquetas), playlists/carpetas o canciones, con buscador. Reproduce un disco o una playlist, en orden o en aleatorio, o «Aleatorio de todo» con la carpeta entera. Cola de reproducción editable («Reproduciendo»): arrastrar para reordenar, quitar, «a continuación» o «al final», repetir una o todas, y se recuerda al cerrar. Mini reproductor: una ventanita sin bordes siempre encima de las demás apps, con portada, controles y progreso; se mueve arrastrándola y recuerda dónde la dejas. Ajustes de reproducción (botón de la barra o «Ajustes» en Reproduciendo): igualar el volumen entre canciones (mide la sonoridad EBU R128 de cada canción con ffmpeg la primera vez y baja las más fuertes hasta -18 LUFS), fundido suave al pausar, aviso con cada canción nueva y qué hacer al acabar la cola (parar o seguir con la biblioteca al azar). Modo pantalla completa (botón de la barra o clic en la portada; Esc para salir) con portada grande, controles y lo siguiente de la cola. Espacio pausa; las teclas multimedia del teclado y el centro de control del sistema también funcionan. Si el sistema no sabe reproducir un formato (ALAC en Windows, Opus en un macOS antiguo), se convierte a AAC en la caché la primera vez. Las descargas terminadas y el historial tienen botón «Escuchar».
 - **Actualizar yt-dlp** desde el pie de la ventana, sin reinstalar la app.
 
 ## Actualizaciones automáticas
@@ -112,21 +116,30 @@ src/                   Frontend React
   App.tsx              Interfaz y lógica de la cola
   components/          Vista previa, cola, historial y miniaturas
   links.ts             Extraer enlaces de texto pegado, arrastrado o copiado
+  search.ts            Buscar canciones por nombre: tipos y llamada al backend
   preview.ts           Modelo de la vista previa con casillas
   downloads.ts         Tipos, presets, llamadas al backend y reducer de eventos
+  failures.ts          Motivo legible de los errores y agrupación por playlist
+  alternatives.ts      Otra versión en YouTube Music para una pista que ya no existe
   history.ts           Historial y detección de duplicados
+  playlists.ts         Playlists guardadas: qué canciones son nuevas y cuáles ya se han visto
   settings.ts          Preferencias que se recuerdan entre sesiones
   streaming.ts         Playlists de Spotify/Tidal: tipos y llamadas al backend
   library.ts           Biblioteca: tipos, agrupar por disco/carpeta y llamadas al backend
+  transfer.ts          Pasar al móvil: calidad, carpetas de destino y llamadas al backend
+  useTransfer.ts       Hook de la copia al móvil: progreso, resultado y destino recordado
   player.ts            Cola de reproducción (aleatorio, repetir, reordenar), sin efectos
   usePlayer.ts         Hook del reproductor: <audio>, teclado y Media Session
 src-tauri/src/
   download.rs          Lanza yt-dlp, parsea su progreso y lo envía por un Channel
   resolve.rs           Detecta si una URL es canción o playlist (yt-dlp --flat-playlist -J)
+  search.rs            Busca canciones por nombre en YouTube Music (o en YouTube con yt-dlp si falla)
   streaming.rs         Lee playlists, álbumes y canciones de Spotify (API o página pública) y Tidal (API)
   matcher.rs           Busca cada canción de Spotify/Tidal en YouTube Music y valora las candidatas
+  transfer.rs          Copia o convierte (ffmpeg + lofty) playlists y discos a un USB o carpeta
   cover.rs             Pone la carátula original con ffmpeg, sin recodificar
   updater.rs           Actualiza yt-dlp en la carpeta de datos de la app
+  loudness.rs          Mide la sonoridad (EBU R128) para igualar el volumen, con caché
   library.rs           Lee la biblioteca (lofty), sirve portadas (cover://) y convierte lo que el WebView no reproduce
 scripts/
   fetch-sidecars.mjs   Descarga los binarios por plataforma
