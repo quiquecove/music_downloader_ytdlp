@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Alternative, alternativeQuery } from "../alternatives";
 import { Download, PlaylistEntry, formatShort } from "../downloads";
+import { songText } from "../findSong";
 import { explainFailure, groupFailures } from "../failures";
 import { Icon } from "./Icon";
 import { MatchPicker, entrySummary } from "./MatchPicker";
@@ -13,6 +14,8 @@ export interface AlternativeProps {
   onChoose: (d: Download, entry: PlaylistEntry) => void;
   /** Descarga la versión elegida en lugar del enlace que falló. */
   onReplace: (items: Download[]) => void;
+  /** Navegador del que leer cookies al buscar. */
+  cookies: string;
 }
 
 interface Props extends AlternativeProps {
@@ -22,7 +25,7 @@ interface Props extends AlternativeProps {
 }
 
 /** Pistas que han fallado, aparte del resto y agrupadas por playlist o álbum. */
-export function FailedList({ downloads, onRetry, onRemove, alternatives, onSearch, onChoose, onReplace }: Props) {
+export function FailedList({ downloads, onRetry, onRemove, alternatives, onSearch, onChoose, onReplace, cookies }: Props) {
   const groups = groupFailures(downloads);
   const all = groups.flatMap((g) => g.items);
   if (all.length === 0) return null;
@@ -83,6 +86,7 @@ export function FailedList({ downloads, onRetry, onRemove, alternatives, onSearc
                 onSearch={() => onSearch([d])}
                 onChoose={(entry) => onChoose(d, entry)}
                 onReplace={() => onReplace([d])}
+                cookies={cookies}
               />
             ))}
           </ul>
@@ -100,9 +104,11 @@ function Actions({
 }: { label: string; items: Download[] } & Pick<Props, "onRetry" | "onRemove">) {
   return (
     <div className="actions">
-      <button type="button" className="secondary" onClick={() => onRetry(items)}>
-        Reintentar {label}
-      </button>
+      {items.some((d) => d.url) && (
+        <button type="button" className="secondary" onClick={() => onRetry(items)}>
+          Reintentar {label}
+        </button>
+      )}
       <button type="button" className="secondary" onClick={() => onRemove(items)}>
         Quitar {label}
       </button>
@@ -118,9 +124,10 @@ interface RowProps {
   onSearch: () => void;
   onChoose: (entry: PlaylistEntry) => void;
   onReplace: () => void;
+  cookies: string;
 }
 
-function FailedRow({ d, alternative, onRetry, onRemove, onSearch, onChoose, onReplace }: RowProps) {
+function FailedRow({ d, alternative, onRetry, onRemove, onSearch, onChoose, onReplace, cookies }: RowProps) {
   const { reason, detail, replaceable } = explainFailure(d.error);
   const name = d.title ?? d.url;
   return (
@@ -147,9 +154,11 @@ function FailedRow({ d, alternative, onRetry, onRemove, onSearch, onChoose, onRe
               {alternativeQuery(d) ? "Buscar otra versión" : "Usar otro enlace"}
             </button>
           )}
-          <button type="button" className="secondary" aria-label={`Reintentar ${name}`} onClick={onRetry}>
-            Reintentar
-          </button>
+          {d.url && (
+            <button type="button" className="secondary" aria-label={`Reintentar ${name}`} onClick={onRetry}>
+              Reintentar
+            </button>
+          )}
         </div>
         <button
           type="button"
@@ -168,6 +177,7 @@ function FailedRow({ d, alternative, onRetry, onRemove, onSearch, onChoose, onRe
           onSearch={onSearch}
           onChoose={onChoose}
           onReplace={onReplace}
+          cookies={cookies}
         />
       )}
     </li>
@@ -181,7 +191,8 @@ function AlternativeRow({
   onSearch,
   onChoose,
   onReplace,
-}: Pick<RowProps, "d" | "onSearch" | "onChoose" | "onReplace"> & { alternative: Alternative }) {
+  cookies,
+}: Pick<RowProps, "d" | "onSearch" | "onChoose" | "onReplace" | "cookies"> & { alternative: Alternative }) {
   const [open, setOpen] = useState(false);
   if (a.state === "searching") return <p className="alternative meta">Buscando en YouTube Music…</p>;
 
@@ -190,6 +201,9 @@ function AlternativeRow({
     <MatchPicker
       candidates={a.candidates}
       chosen={a.chosen}
+      query={query ? songText(query) : ""}
+      duration={query?.duration ?? null}
+      cookies={cookies}
       onChoose={(entry) => {
         onChoose(entry);
         setOpen(false);
@@ -211,7 +225,7 @@ function AlternativeRow({
             <span className="meta">
               {a.candidates.length > 0
                 ? "Ninguna encaja con seguridad. Elige una de estas:"
-                : "No está en YouTube Music."}
+                : "No hay nada parecido en YouTube. Prueba con otro texto o pega un enlace."}
             </span>
           )
         )}

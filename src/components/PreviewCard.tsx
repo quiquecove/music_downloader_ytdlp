@@ -13,7 +13,9 @@ import {
   toggleOfficial,
   updateItem,
 } from "../preview";
+import { songText } from "../findSong";
 import { SERVICE_NAME, StreamingMatch } from "../streaming";
+import { streamingSections, unresolvedItems } from "../unresolved";
 import { MatchPicker, entrySummary } from "./MatchPicker";
 import { Thumb } from "./Thumb";
 
@@ -21,13 +23,18 @@ interface Props {
   preview: Preview;
   onChange: (p: Preview) => void;
   onConfirm: () => void;
+  /** Busca entre los vídeos las canciones de Spotify/Tidal no encontradas. */
+  onSearchVideos: (groupKey: string, indexes: number[]) => void;
   onDiscard: () => void;
 }
 
 /** Vista previa antes de descargar: portada, duración y una casilla por canción. */
-export function PreviewCard({ preview, onChange, onConfirm, onDiscard }: Props) {
+export function PreviewCard({ preview, onChange, onConfirm, onSearchVideos, onDiscard }: Props) {
   const total = checkedCount(preview);
   const saving = preview.groups.some((g) => g.follow && !g.saved);
+  const left = preview.groups.map((g) => ({ n: unresolvedItems(g).length, saved: !!(g.follow && g.url) }));
+  const toFailed = left.reduce((n, g) => n + (g.saved ? 0 : g.n), 0);
+  const toPlaylists = left.reduce((n, g) => n + (g.saved ? g.n : 0), 0);
   const lossy = losslessFromLossy(preview);
   const formatLabel = FORMATS.find((f) => f.value === preview.format)?.label;
 
@@ -38,6 +45,8 @@ export function PreviewCard({ preview, onChange, onConfirm, onDiscard }: Props) 
           key={g.key}
           group={g}
           organize={preview.organize}
+          cookies={preview.cookies}
+          onSearchVideos={(indexes) => onSearchVideos(g.key, indexes)}
           onToggle={(checked, i) => onChange(setChecked(preview, g.key, checked, i))}
           onOfficial={(i) => onChange(updateItem(preview, g.key, i, toggleOfficial))}
           onFollow={(f) => onChange(setFollow(preview, g.key, f))}
@@ -61,6 +70,17 @@ export function PreviewCard({ preview, onChange, onConfirm, onDiscard }: Props) 
         </p>
       )}
 
+      {(total > 0 || saving) && toFailed + toPlaylists > 0 && (
+        <p className="hint">
+          {[
+            toFailed > 0 && `${toFailed} sin resolver ${toFailed === 1 ? "pasará" : "pasarán"} a «pistas con error», en Descargas.`,
+            toPlaylists > 0 && `${toPlaylists} sin resolver ${toPlaylists === 1 ? "quedará" : "quedarán"} por revisar en «Playlists».`,
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        </p>
+      )}
+
       <div className="actions">
         <span className="meta grow-text">{formatLabel}</span>
         <button type="button" className="secondary" onClick={onDiscard}>
@@ -79,7 +99,9 @@ export function PreviewCard({ preview, onChange, onConfirm, onDiscard }: Props) 
 interface GroupProps {
   group: PreviewGroup;
   organize: boolean;
-  onToggle: (checked: boolean, index?: number) => void;
+  cookies: string;
+  onSearchVideos: (indexes: number[]) => void;
+  onToggle: (checked: boolean, index?: number | number[]) => void;
   onOfficial: (index: number) => void;
   onFollow: (follow: boolean) => void;
   onMatch: (index: number, match: StreamingMatch) => void;
@@ -97,7 +119,7 @@ function Follow({ group, onFollow }: { group: PreviewGroup; onFollow: (follow: b
   );
 }
 
-function Group({ group, organize, onToggle, onOfficial, onFollow, onMatch }: GroupProps) {
+function Group({ group, organize, cookies, onSearchVideos, onToggle, onOfficial, onFollow, onMatch }: GroupProps) {
   const checked = group.items.filter((i) => i.checked).length;
   const downloaded = group.items.filter((i) => i.downloaded).length;
   const duration = group.items.reduce((s, i) => s + (i.duration ?? 0), 0);
@@ -105,7 +127,21 @@ function Group({ group, organize, onToggle, onOfficial, onFollow, onMatch }: Gro
 
   if (group.service) {
     const searching = group.items.filter((i) => i.streaming?.state === "searching").length;
-    const review = group.items.filter((i) => ["doubtful", "none", "error"].includes(i.streaming?.state ?? "")).length;
+    const { missing, doubtful, rest } = streamingSections(group.items);
+    const rows = (indexes: number[]) => (
+      <ul>
+        {indexes.map((i) => (
+          <StreamingRow
+            key={i}
+            item={group.items[i]}
+            position={group.items[i].index ?? i + 1}
+            cookies={cookies}
+            onToggle={(c) => onToggle(c, i)}
+            onMatch={(m) => onMatch(i, m)}
+          />
+        ))}
+      </ul>
+    );
     return (
       <section className="preview-group">
         <div className="preview-head">
@@ -120,8 +156,14 @@ function Group({ group, organize, onToggle, onOfficial, onFollow, onMatch }: Gro
             <span className="meta">
               {searching > 0
                 ? `Buscando en YouTube Music… quedan ${searching}`
-                : review > 0
-                  ? `${review} para revisar: elige otra versión o pega un enlace de YouTube`
+                : missing.length + doubtful.length > 0
+                  ? [
+                      missing.length > 0 && `${missing.length} no ${missing.length === 1 ? "encontrada" : "encontradas"}`,
+                      doubtful.length > 0 && `${doubtful.length} por confirmar`,
+                      `${rest.length} ${rest.length === 1 ? "lista" : "listas"}`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
                   : "Todas encontradas en YouTube Music"}
             </span>
           </div>
@@ -138,17 +180,47 @@ function Group({ group, organize, onToggle, onOfficial, onFollow, onMatch }: Gro
         </div>
         <Follow group={group} onFollow={onFollow} />
         {group.note && <p className="hint notice">{group.note}</p>}
-        <ul className="preview-list streaming-list">
-          {group.items.map((item, i) => (
-            <StreamingRow
-              key={i}
-              item={item}
-              position={item.index ?? i + 1}
-              onToggle={(c) => onToggle(c, i)}
-              onMatch={(m) => onMatch(i, m)}
-            />
-          ))}
-        </ul>
+        <div className="preview-list streaming-list">
+          {missing.length > 0 && (
+            <section>
+              <div className="section-head">
+                <h3>No encontradas · {missing.length}</h3>
+                <button type="button" className="secondary" onClick={() => onSearchVideos(missing)}>
+                  Buscar entre los vídeos
+                </button>
+              </div>
+              {rows(missing)}
+            </section>
+          )}
+          {doubtful.length > 0 && (
+            <section>
+              <div className="section-head">
+                <h3>Por confirmar · {doubtful.length}</h3>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={doubtful.every((i) => group.items[i].checked)}
+                  onClick={() => onToggle(true, doubtful)}
+                >
+                  Marcar estas
+                </button>
+              </div>
+              {rows(doubtful)}
+            </section>
+          )}
+          {rest.length > 0 && (
+            <section>
+              {missing.length + doubtful.length > 0 && (
+                <div className="section-head">
+                  <h3>
+                    {searching > 0 ? "Encontradas y buscando" : "Encontradas"} · {rest.length}
+                  </h3>
+                </div>
+              )}
+              {rows(rest)}
+            </section>
+          )}
+        </div>
       </section>
     );
   }
@@ -249,11 +321,13 @@ const MATCH_LABEL: Record<StreamingMatch["state"], string> = {
 function StreamingRow({
   item,
   position,
+  cookies,
   onToggle,
   onMatch,
 }: {
   item: PreviewItem;
   position: number;
+  cookies: string;
   onToggle: (checked: boolean) => void;
   onMatch: (m: StreamingMatch) => void;
 }) {
@@ -298,11 +372,20 @@ function StreamingRow({
         </span>
         {m.state !== "searching" && (
           <button type="button" className="link" onClick={() => setOpen(!open)} aria-expanded={open}>
-            {open ? "Cerrar" : "Cambiar"}
+            {open ? "Cerrar" : chosen ? "Cambiar" : "Buscar a mano"}
           </button>
         )}
       </div>
-      {open && <MatchPicker candidates={m.candidates} chosen={chosen} onChoose={choose} />}
+      {open && (
+        <MatchPicker
+          candidates={m.candidates}
+          chosen={chosen}
+          query={songText(m.track)}
+          duration={item.duration}
+          cookies={cookies}
+          onChoose={choose}
+        />
+      )}
     </li>
   );
 }

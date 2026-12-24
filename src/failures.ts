@@ -1,10 +1,13 @@
 import type { Download } from "./downloads";
+import { NOT_CONFIRMED, NOT_FOUND, NOT_SEARCHED } from "./unresolved.ts";
 
 /**
  * Mensajes habituales de yt-dlp, en claro. Se prueban en orden: gana el primero que encaje.
  * El último valor dice si el problema es de ese enlace, y por tanto otra versión puede servir.
  */
 const REASONS: [RegExp, string, boolean?][] = [
+  // Mensajes propios de las canciones de Spotify/Tidal sin resolver en la vista previa.
+  ...[NOT_FOUND, NOT_CONFIRMED, NOT_SEARCHED].map((m): [RegExp, string, boolean] => [new RegExp(`^${m}$`), m, true]),
   [/private video|video is private/i, "Es un vídeo privado.", true],
   [/music premium|premium members/i, "Solo para YouTube Music Premium. Elige las cookies de tu navegador y reinténtalo.", true],
   [/members[- ]only|channel's members|join this channel/i, "Solo para miembros del canal.", true],
@@ -45,7 +48,7 @@ export function explainFailure(message: string | null): Failure {
   const original = (message ?? "").trim();
   if (!original) return { reason: "Error desconocido.", detail: null, replaceable: false };
   const known = REASONS.find(([pattern]) => pattern.test(original.replace(/’/g, "'")));
-  if (known) return { reason: known[1], detail: original, replaceable: known[2] ?? false };
+  if (known) return { reason: known[1], detail: known[1] === original ? null : original, replaceable: known[2] ?? false };
   // "[youtube] dQw4w9WgXcQ: Mensaje" → "Mensaje"
   return { reason: original.replace(/^\[[^\]]+\]\s*(?:\S+:\s+)?/, "") || original, detail: null, replaceable: false };
 }

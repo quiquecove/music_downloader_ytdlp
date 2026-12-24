@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { Alternative, alternativeQuery, toAlternative } from "./alternatives";
 import type { Download, PlaylistEntry } from "./downloads";
 import { mediaKey } from "./history";
+import { findVideo } from "./findSong";
 import { matchTrack } from "./streaming";
 
 /** Búsquedas a la vez en YouTube Music. */
@@ -25,8 +26,18 @@ export function useAlternatives(cookies: string) {
       const { d, cookies } = job;
       const failed = mediaKey(d.url);
       try {
-        const result = await matchTrack(alternativeQuery(d)!, cookies);
-        set(d.id, toAlternative(result, (url) => mediaKey(url) === failed));
+        const query = alternativeQuery(d)!;
+        const isFailed = (url: string) => mediaKey(url) === failed;
+        let found = toAlternative(await matchTrack(query, cookies), isFailed);
+        if (!found.chosen) {
+          // No está en la sección de canciones: se prueba con los vídeos, para que lo confirme el usuario.
+          const videos = await findVideo(query, cookies).catch(() => null);
+          if (videos) {
+            const best = videos.chosen && { best: videos.chosen, confidence: "low" as const };
+            found = toAlternative({ best: null, confidence: null, ...best, candidates: [...videos.candidates, ...found.candidates] }, isFailed);
+          }
+        }
+        set(d.id, found);
       } catch (err) {
         set(d.id, { state: "error", chosen: null, candidates: [], error: String(err) });
       }
@@ -45,6 +56,9 @@ export function useAlternatives(cookies: string) {
     }
   }
 
+  /** Resultados que ya se conocen (los de la vista previa), para no repetir la búsqueda. */
+  const seed = (known: Record<number, Alternative>) => setAlternatives((all) => ({ ...all, ...known }));
+
   /** Elegida a mano entre los resultados o pegando un enlace. */
   function choose(d: Download, entry: PlaylistEntry) {
     setAlternatives((all) => ({
@@ -60,5 +74,5 @@ export function useAlternatives(cookies: string) {
     setAlternatives((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !ids.has(Number(id)))));
   }
 
-  return { alternatives, search, choose, forget };
+  return { alternatives, search, seed, choose, forget };
 }
