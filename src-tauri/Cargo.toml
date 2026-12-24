@@ -1,6 +1,6 @@
 [package]
 name = "music-downloader-desktop"
-version = "0.5.0-1"
+version = "0.5.0"
 description = "App de escritorio para descargar música con yt-dlp"
 authors = ["quiquecove"]
 edition = "2024"
