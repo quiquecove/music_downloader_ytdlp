@@ -358,6 +358,9 @@ export function usePlayer() {
     [audio],
   );
 
+  /** Segundo exacto que suena ahora (`time` solo cambia unas cuatro veces por segundo). */
+  const position = useCallback(() => audio.currentTime, [audio]);
+
   // Teclado: espacio para pausar (si no se está escribiendo). Las teclas multimedia, con Media Session.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -420,6 +423,7 @@ export function usePlayer() {
     current,
     playing,
     time,
+    position,
     duration,
     volume,
     muted,

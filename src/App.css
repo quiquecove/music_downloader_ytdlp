@@ -1634,6 +1634,13 @@ button.inline-link {
   color: #fff;
 }
 
+.full-lyrics-toggle {
+  position: absolute;
+  top: 16px;
+  right: 64px;
+  color: #fff;
+}
+
 .full-player .icon-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.12);
 }
@@ -1792,13 +1799,125 @@ button.inline-link {
   color: rgba(255, 255, 255, 0.6);
 }
 
+/* Letra: ocupa el sitio de la cola, más ancha. */
+.full-player.with-lyrics {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+}
+
+.full-lyrics {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.lyrics-lines {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 82%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 18%, #000 82%, transparent);
+}
+
+/* Hueco para que la primera y la última línea también queden en el centro. */
+.lyrics-lines::before,
+.lyrics-lines::after {
+  content: "";
+  display: block;
+  height: 38vh;
+}
+
+.lyrics-lines::-webkit-scrollbar {
+  display: none;
+}
+
+.full-player .lyrics-line {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  color: #fff;
+  font: inherit;
+  font-size: clamp(1.3rem, 2.1vw, 2rem);
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: left;
+  opacity: 0.5;
+  cursor: pointer;
+  transition: opacity 0.25s;
+}
+
+.full-player .lyrics-line.past {
+  opacity: 0.35;
+}
+
+.full-player .lyrics-line:hover {
+  background: rgba(255, 255, 255, 0.08);
+  opacity: 0.8;
+}
+
+.full-player .lyrics-line.active {
+  opacity: 1;
+}
+
+.lyrics-shift {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.lyrics-shift button,
+.lyrics-retry {
+  padding: 6px 12px;
+  border: none;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.lyrics-shift button:disabled {
+  background: none;
+  opacity: 0.6;
+  cursor: default;
+}
+
+.lyrics-plain {
+  overflow-y: auto;
+  font-size: 1.15rem;
+  line-height: 1.6;
+  white-space: pre-line;
+}
+
+.lyrics-empty {
+  text-align: center;
+  font-size: 1.15rem;
+}
+
 @media (max-width: 900px) {
-  .full-player {
+  .full-player,
+  .full-player.with-lyrics {
     grid-template-columns: 1fr;
     padding: 48px 24px 24px;
   }
-  .full-queue {
+  .full-queue,
+  .with-lyrics .full-cover {
     display: none;
+  }
+  .full-player.with-lyrics {
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 16px;
+  }
+  .with-lyrics .full-main {
+    min-height: max-content;
+    gap: 12px;
   }
 }
 

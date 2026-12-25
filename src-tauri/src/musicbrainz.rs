@@ -11,7 +11,7 @@ use serde_json::Value;
 
 const API: &str = "https://musicbrainz.org/ws/2/recording";
 /// MusicBrainz pide identificar la aplicación con un contacto.
-const USER_AGENT: &str = concat!(
+pub const USER_AGENT: &str = concat!(
     "MusicDownloader/",
     env!("CARGO_PKG_VERSION"),
     " ( https://github.com/quiquecove/music_downloader_ytdlp )"
@@ -58,7 +58,7 @@ fn lucene(text: &str) -> String {
     out
 }
 
-fn encode(text: &str) -> String {
+pub fn encode(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {

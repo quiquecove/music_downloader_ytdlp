@@ -1,8 +1,10 @@
-import { CSSProperties, useEffect, useRef } from "react";
+import { CSSProperties, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { coverSrc, formatTime, trackArtist } from "../library";
+import { loadShowLyrics, saveShowLyrics } from "../lyrics";
 import type { Player } from "../usePlayer";
 import { Icon } from "./Icon";
+import { LyricsPanel } from "./LyricsPanel";
 import { Thumb } from "./Thumb";
 
 const REPEAT_LABEL = { off: "Repetir: no", all: "Repetir: toda la cola", one: "Repetir: esta canción" };
@@ -11,10 +13,15 @@ const UPCOMING = 8;
 
 /**
  * Reproductor a pantalla completa: portada grande sobre su propio color difuminado, controles y
- * lo que viene después. Pone la ventana en pantalla completa y la deja como estaba al salir (Esc).
+ * lo que viene después o la letra. Pone la ventana en pantalla completa y la deja como estaba al salir (Esc).
  */
 export function FullPlayer({ player: p, onClose }: { player: Player; onClose: () => void }) {
   const wasFullscreen = useRef<boolean | null>(null);
+  const [showLyrics, setShowLyrics] = useState(loadShowLyrics);
+  const toggleLyrics = () => {
+    saveShowLyrics(!showLyrics);
+    setShowLyrics(!showLyrics);
+  };
 
   useEffect(() => {
     const win = getCurrentWindow();
@@ -52,10 +59,20 @@ export function FullPlayer({ player: p, onClose }: { player: Player; onClose: ()
   const status = p.converting ? "Preparando el archivo para reproducirlo…" : p.error;
 
   return (
-    <div className="full-player" role="dialog" aria-label="Reproductor a pantalla completa">
+    <div className={`full-player ${showLyrics ? "with-lyrics" : ""}`} role="dialog" aria-label="Reproductor a pantalla completa">
       <div className="full-bg" style={{ backgroundImage: `url("${cover}")` }} aria-hidden="true" />
       <button type="button" className="icon-btn full-close" title="Salir de pantalla completa (Esc)" onClick={onClose}>
         <Icon name="collapse" size={22} />
+      </button>
+
+      <button
+        type="button"
+        className={`icon-btn full-lyrics-toggle ${showLyrics ? "on" : ""}`}
+        aria-pressed={showLyrics}
+        title={showLyrics ? "Ocultar la letra" : "Ver la letra"}
+        onClick={toggleLyrics}
+      >
+        <Icon name="lyrics" size={22} />
       </button>
 
       <div className="full-main">
@@ -139,25 +156,31 @@ export function FullPlayer({ player: p, onClose }: { player: Player; onClose: ()
         </div>
       </div>
 
-      <aside className="full-queue">
-        <h3>A continuación</h3>
-        {upcoming.length === 0 && <p className="full-album">No hay más canciones en la cola.</p>}
-        <ol>
-          {upcoming.map((it, i) => (
-            <li key={it.uid} onDoubleClick={() => p.jump(p.index + 1 + i)} title="Doble clic para escucharla">
-              <Thumb src={coverSrc(it.track.path)} size={40} />
-              <div className="track-text">
-                <span className="title">{it.track.title}</span>
-                <span className="meta">{trackArtist(it.track)}</span>
-              </div>
-              <span className="duration">{formatTime(it.track.duration)}</span>
-            </li>
-          ))}
-        </ol>
-        {p.queue.length - p.index - 1 > UPCOMING && (
-          <p className="full-album">y {p.queue.length - p.index - 1 - UPCOMING} más</p>
-        )}
-      </aside>
+      {showLyrics ? (
+        <aside className="full-lyrics" aria-label="Letra">
+          <LyricsPanel key={t.path} player={p} track={t} />
+        </aside>
+      ) : (
+        <aside className="full-queue">
+          <h3>A continuación</h3>
+          {upcoming.length === 0 && <p className="full-album">No hay más canciones en la cola.</p>}
+          <ol>
+            {upcoming.map((it, i) => (
+              <li key={it.uid} onDoubleClick={() => p.jump(p.index + 1 + i)} title="Doble clic para escucharla">
+                <Thumb src={coverSrc(it.track.path)} size={40} />
+                <div className="track-text">
+                  <span className="title">{it.track.title}</span>
+                  <span className="meta">{trackArtist(it.track)}</span>
+                </div>
+                <span className="duration">{formatTime(it.track.duration)}</span>
+              </li>
+            ))}
+          </ol>
+          {p.queue.length - p.index - 1 > UPCOMING && (
+            <p className="full-album">y {p.queue.length - p.index - 1 - UPCOMING} más</p>
+          )}
+        </aside>
+      )}
     </div>
   );
 }

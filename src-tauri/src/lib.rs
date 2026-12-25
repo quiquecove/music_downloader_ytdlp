@@ -3,6 +3,7 @@ mod cover;
 mod download;
 mod library;
 mod loudness;
+mod lyrics;
 mod matcher;
 mod musicbrainz;
 mod resolve;
@@ -56,6 +57,7 @@ pub fn run() {
             library::library_tracks,
             library::player_fallback,
             loudness::track_loudness,
+            lyrics::track_lyrics,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

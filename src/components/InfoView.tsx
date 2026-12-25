@@ -194,6 +194,11 @@ export function InfoView({ ytdlpVersion, credentials, onCredentials }: Props) {
             Con MusicBrainz activado también se guardan el álbum y la fecha, pero solo si la coincidencia es clara.
           </li>
           <li>
+            <strong>Letras:</strong> con la letra abierta en pantalla completa, la app envía el título, el artista, el
+            disco y la duración de la canción a LRCLIB para buscarla. Con la letra cerrada no envía nada. Si tienes un
+            archivo .lrc con el mismo nombre junto a la canción, usa ese.
+          </li>
+          <li>
             <strong>Si algo deja de funcionar</strong> con YouTube, pulsa «Buscar actualizaciones» abajo. Las webs
             cambian a menudo y yt-dlp se actualiza casi cada semana.
           </li>
@@ -201,8 +206,8 @@ export function InfoView({ ytdlpVersion, credentials, onCredentials }: Props) {
       </article>
 
       <p className="meta">
-        Music Downloader {appVersion ?? ""} · yt-dlp {ytdlpVersion ?? "…"} · Usa yt-dlp, ffmpeg y la base de datos libre
-        MusicBrainz.
+        Music Downloader {appVersion ?? ""} · yt-dlp {ytdlpVersion ?? "…"} · Usa yt-dlp, ffmpeg y las bases de datos libres
+        MusicBrainz y LRCLIB.
       </p>
     </section>
   );
