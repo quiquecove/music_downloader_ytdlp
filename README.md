@@ -97,6 +97,8 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 - **Pistas con error**: las que fallan salen aparte, arriba de «Descargas», agrupadas por playlist o álbum y con el motivo. Se reintentan o se quitan una a una o todas juntas. Al reintentar se usan las cookies del navegador elegido en ese momento. Si el enlace ya no sirve (borrado, privado, bloqueado en tu país…), «Buscar otra versión» busca la canción en YouTube Music y la descarga con el mismo número y en la misma carpeta; también puedes pegar otro enlace.
 - **Cola persistente**: si cierras la app a medias, la cola se retoma al abrirla.
 - **Reproductor**: pestaña «Biblioteca» con la carpeta de música por discos (etiquetas), playlists/carpetas o canciones, con buscador. Reproduce un disco o una playlist, en orden o en aleatorio, o «Aleatorio de todo» con la carpeta entera. Cola de reproducción editable («Reproduciendo»): arrastrar para reordenar, quitar, «a continuación» o «al final», repetir una o todas, y se recuerda al cerrar. Mini reproductor: una ventanita sin bordes siempre encima de las demás apps, con portada, controles y progreso; se mueve arrastrándola y recuerda dónde la dejas. Ajustes de reproducción (botón de la barra o «Ajustes» en Reproduciendo): igualar el volumen entre canciones (mide la sonoridad EBU R128 de cada canción con ffmpeg la primera vez y baja las más fuertes hasta -18 LUFS), fundido suave al pausar, aviso con cada canción nueva y qué hacer al acabar la cola (parar o seguir con la biblioteca al azar). Modo pantalla completa (botón de la barra o clic en la portada; Esc para salir) con portada grande, controles y lo siguiente de la cola. Espacio pausa; las teclas multimedia del teclado y el centro de control del sistema también funcionan. Si el sistema no sabe reproducir un formato (ALAC en Windows, Opus en un macOS antiguo), se convierte a AAC en la caché la primera vez. Las descargas terminadas y el historial tienen botón «Escuchar».
+- **Temporizador de apagado** (la luna de la barra del reproductor y de la pantalla completa): para la música en 15, 30, 45, 60 o 90 minutos, en los que tú pongas o al acabar la canción. Baja el volumen poco a poco en los últimos 15 segundos. No apaga el ordenador y se olvida al cerrar la app.
+- **Atajos globales** (en «Ajustes» de Reproduciendo, desactivados de serie): pausar, siguiente, anterior, volumen y mostrar la app desde cualquier otra. De serie, Ctrl+Alt+Mayús con espacio, flechas o M; cada combinación se puede cambiar o quitar, y avisa si la tiene otra app. En Linux solo funcionan con X11, no con Wayland.
 - **Actualizar yt-dlp** desde el pie de la ventana, sin reinstalar la app.
 
 ## Actualizaciones automáticas
@@ -131,6 +133,9 @@ src/                   Frontend React
   transfer.ts          Pasar al móvil: calidad, carpetas de destino y llamadas al backend
   useTransfer.ts       Hook de la copia al móvil: progreso, resultado y destino recordado
   player.ts            Cola de reproducción (aleatorio, repetir, reordenar), sin efectos
+  sleepTimer.ts        Temporizador de apagado: cuentas de tiempo y de volumen
+  shortcuts.ts         Atajos globales: combinaciones, textos y ajustes guardados
+  useShortcuts.ts      Hook que registra los atajos globales en el sistema
   usePlayer.ts         Hook del reproductor: <audio>, teclado y Media Session
 src-tauri/src/
   download.rs          Lanza yt-dlp, parsea su progreso y lo envía por un Channel

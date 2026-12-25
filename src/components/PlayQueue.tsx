@@ -1,6 +1,7 @@
 import { DragEvent, useEffect, useRef, useState } from "react";
 import { coverSrc, formatTime, totalDuration, trackArtist } from "../library";
 import type { Player } from "../usePlayer";
+import type { Shortcuts } from "../useShortcuts";
 import { Icon } from "./Icon";
 import { PlaybackSettings } from "./PlaybackSettings";
 import { Thumb } from "./Thumb";
@@ -8,11 +9,12 @@ import { Thumb } from "./Thumb";
 /** Cola de reproducción: se reordena arrastrando, se quitan canciones y se salta a cualquiera. */
 interface Props {
   player: Player;
+  shortcuts: Shortcuts;
   showSettings: boolean;
   onToggleSettings: () => void;
 }
 
-export function PlayQueue({ player: p, showSettings, onToggleSettings }: Props) {
+export function PlayQueue({ player: p, shortcuts, showSettings, onToggleSettings }: Props) {
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
   const currentRow = useRef<HTMLLIElement>(null);
@@ -36,7 +38,7 @@ export function PlayQueue({ player: p, showSettings, onToggleSettings }: Props) 
             <Icon name="settings" size={16} /> Ajustes
           </button>
         </div>
-        {showSettings && <PlaybackSettings player={p} />}
+        {showSettings && <PlaybackSettings player={p} shortcuts={shortcuts} />}
         <p className="empty">
           La cola está vacía. En la Biblioteca puedes reproducir un disco, una playlist o toda la carpeta en aleatorio.
         </p>
@@ -90,7 +92,7 @@ export function PlayQueue({ player: p, showSettings, onToggleSettings }: Props) 
           <Icon name="settings" size={16} /> Ajustes
         </button>
       </div>
-      {showSettings && <PlaybackSettings player={p} />}
+      {showSettings && <PlaybackSettings player={p} shortcuts={shortcuts} />}
       <p className="hint">Arrastra las canciones para cambiar el orden. Doble clic para escuchar una.</p>
       <ol className="track-list queue-list">
         {p.queue.map((it, i) => {

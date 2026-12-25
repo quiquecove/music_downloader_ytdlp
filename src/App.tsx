@@ -88,6 +88,7 @@ import { findVideo } from "./findSong";
 import { addUnresolved, unresolvedItems, unresolvedReason } from "./unresolved";
 import { useAlternatives } from "./useAlternatives";
 import { usePlayer } from "./usePlayer";
+import { useShortcuts } from "./useShortcuts";
 import { scanLibrary } from "./library";
 import { useMiniPlayer } from "./miniPlayer";
 import "./App.css";
@@ -175,6 +176,7 @@ function App() {
   const { alternatives, search: searchAlternatives, seed, choose, forget } = useAlternatives(cookies);
   const player = usePlayer();
   const mini = useMiniPlayer(player);
+  const shortcuts = useShortcuts(player);
   const [playbackSettings, setPlaybackSettings] = useState(false);
   const [fullPlayer, setFullPlayer] = useState(false);
   const closeFullPlayer = useCallback(() => setFullPlayer(false), []);
@@ -1219,6 +1221,7 @@ function App() {
           {view === "playing" && (
             <PlayQueue
               player={player}
+              shortcuts={shortcuts}
               showSettings={playbackSettings}
               onToggleSettings={() => setPlaybackSettings((v) => !v)}
             />

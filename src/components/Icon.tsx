@@ -20,6 +20,7 @@ const PATHS = {
   collapse: "M9 3h2v8H3V9h4.6L3.3 4.7l1.4-1.4L9 7.6V3Zm10.7.3 1.4 1.4L16.4 9H21v2h-8V3h2v4.6l4.7-4.3ZM3 13h8v8H9v-4.6l-4.3 4.3-1.4-1.4L7.6 15H3v-2Zm10 0h8v2h-4.6l4.3 4.3-1.4 1.4-4.3-4.3V21h-2v-8Z",
   pip: "M3 5h18v14H3V5Zm2 2v10h14V7H5Zm6 4h7v5h-7v-5Z",
   settings: "M4 6h9v2H4V6Zm13 0h3v2h-3V6Zm-3-2h2v6h-2V4ZM4 16h3v2H4v-2Zm7 0h9v2h-9v-2Zm-3-2h2v6H8v-6Z",
+  sleep: "M20.4 14.6A8.6 8.6 0 0 1 9.4 3.6a.6.6 0 0 0-.8-.7 9.6 9.6 0 1 0 12.5 12.5.6.6 0 0 0-.7-.8Z",
   refresh: "M17.6 6.4A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.8-4.2L13 11h7V4l-2.4 2.4Z",
 } as const;
 

@@ -1,8 +1,10 @@
 import { REFERENCE_LUFS } from "../playerSettings";
 import type { Player } from "../usePlayer";
+import type { Shortcuts } from "../useShortcuts";
+import { ShortcutSettings } from "./ShortcutSettings";
 
 /** Ajustes de reproducción (en la pestaña Reproduciendo). */
-export function PlaybackSettings({ player: p }: { player: Player }) {
+export function PlaybackSettings({ player: p, shortcuts }: { player: Player; shortcuts: Shortcuts }) {
   const s = p.settings;
   const change = p.gain < 0.995 ? `${(20 * Math.log10(p.gain)).toFixed(1)} dB` : "sin cambio";
 
@@ -52,6 +54,8 @@ export function PlaybackSettings({ player: p }: { player: Player }) {
           <option value="library">Seguir con canciones al azar de la biblioteca</option>
         </select>
       </label>
+
+      <ShortcutSettings shortcuts={shortcuts} />
     </div>
   );
 }

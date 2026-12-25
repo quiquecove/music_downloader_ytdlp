@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { coverSrc, formatTime, trackArtist } from "../library";
 import type { Player } from "../usePlayer";
 import { Icon } from "./Icon";
+import { SleepButton } from "./SleepButton";
 import { Thumb } from "./Thumb";
 
 const REPEAT_LABEL = { off: "Repetir: no", all: "Repetir: toda la cola", one: "Repetir: esta canción" };
@@ -110,6 +111,7 @@ export function PlayerBar({ player: p, queueOpen, onToggleQueue, onFullScreen, m
           onChange={(e) => p.setVolume(Number(e.currentTarget.value))}
           style={{ "--fill": `${(p.muted ? 0 : p.volume) * 100}%` } as CSSProperties}
         />
+        <SleepButton player={p} />
         <button
           type="button"
           className={`icon-btn ${queueOpen ? "on" : ""}`}
