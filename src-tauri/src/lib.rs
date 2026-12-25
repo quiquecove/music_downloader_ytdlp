@@ -52,8 +52,10 @@ pub fn run() {
             transfer::transfer_start,
             transfer::transfer_cancel,
             transfer::transfer_open,
+            library::library_cached,
             library::library_scan,
             library::library_tracks,
+            library::library_existing,
             library::player_fallback,
             loudness::track_loudness,
         ])

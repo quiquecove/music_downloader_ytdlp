@@ -27,8 +27,16 @@ export interface Collection {
   tracks: Track[];
 }
 
-export const scanLibrary = (dir: string) => invoke<Track[]>("library_scan", { dir });
+/** La carpeta al día. Solo abre lo nuevo o cambiado; con `force`, todo. */
+export const scanLibrary = (dir: string, force = false) => invoke<Track[]>("library_scan", { dir, force });
+/** Lo que había la última vez, al momento (vacío si es la primera). */
+export const cachedLibrary = (dir: string) => invoke<Track[]>("library_cached", { dir });
+/** ¿La misma lista? Basta con ruta y fecha: al cambiar las etiquetas cambia la fecha del archivo. */
+export const sameTracks = (a: Track[], b: Track[]) =>
+  a.length === b.length && a.every((t, i) => t.path === b[i].path && t.modified === b[i].modified);
 export const readTracks = (paths: string[]) => invoke<Track[]>("library_tracks", { paths });
+/** De estas rutas, las que siguen en el disco (sin leer sus etiquetas). */
+export const existingFiles = (paths: string[]) => invoke<string[]>("library_existing", { paths });
 /** Copia en AAC de una canción que el WebView no sabe reproducir. */
 export const fallbackFile = (path: string) => invoke<string>("player_fallback", { path });
 
