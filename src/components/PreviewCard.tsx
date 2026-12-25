@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AudioFormat, FORMATS, PlaylistEntry, formatEta, formatShort, sourceLabel } from "../downloads";
+import { AudioFormat, FORMATS, PlaylistEntry, chosenSource, formatEta, formatShort, sourceLabel } from "../downloads";
 import { formatDate } from "../history";
 import {
   Preview,
@@ -21,6 +21,8 @@ import { Thumb } from "./Thumb";
 
 interface Props {
   preview: Preview;
+  /** En «original» se evita Opus: cambia el audio que se bajará. */
+  avoidOpus: boolean;
   onChange: (p: Preview) => void;
   onConfirm: () => void;
   /** Busca entre los vídeos las canciones de Spotify/Tidal no encontradas. */
@@ -29,7 +31,7 @@ interface Props {
 }
 
 /** Vista previa antes de descargar: portada, duración y una casilla por canción. */
-export function PreviewCard({ preview, onChange, onConfirm, onSearchVideos, onDiscard }: Props) {
+export function PreviewCard({ preview, avoidOpus, onChange, onConfirm, onSearchVideos, onDiscard }: Props) {
   const total = checkedCount(preview);
   const saving = preview.groups.some((g) => g.follow && !g.saved);
   const left = preview.groups.map((g) => ({ n: unresolvedItems(g).length, saved: !!(g.follow && g.url) }));
@@ -45,6 +47,7 @@ export function PreviewCard({ preview, onChange, onConfirm, onSearchVideos, onDi
           key={g.key}
           group={g}
           organize={preview.organize}
+          sourceOf={(item) => sourceLabel(chosenSource(item.source, preview.format, avoidOpus))}
           cookies={preview.cookies}
           onSearchVideos={(indexes) => onSearchVideos(g.key, indexes)}
           onToggle={(checked, i) => onChange(setChecked(preview, g.key, checked, i))}
@@ -98,6 +101,8 @@ export function PreviewCard({ preview, onChange, onConfirm, onSearchVideos, onDi
 
 interface GroupProps {
   group: PreviewGroup;
+  /** Audio que se bajará, p. ej. "AAC 129 kbps". */
+  sourceOf: (item: PreviewItem) => string | null;
   organize: boolean;
   cookies: string;
   onSearchVideos: (indexes: number[]) => void;
@@ -119,7 +124,7 @@ function Follow({ group, onFollow }: { group: PreviewGroup; onFollow: (follow: b
   );
 }
 
-function Group({ group, organize, cookies, onSearchVideos, onToggle, onOfficial, onFollow, onMatch }: GroupProps) {
+function Group({ group, sourceOf, organize, cookies, onSearchVideos, onToggle, onOfficial, onFollow, onMatch }: GroupProps) {
   const checked = group.items.filter((i) => i.checked).length;
   const downloaded = group.items.filter((i) => i.downloaded).length;
   const duration = group.items.reduce((s, i) => s + (i.duration ?? 0), 0);
@@ -238,7 +243,7 @@ function Group({ group, organize, cookies, onSearchVideos, onToggle, onOfficial,
               {[
                 item.artist,
                 item.duration != null && formatEta(item.duration),
-                item.source && `Origen: ${sourceLabel(item.source)}`,
+                sourceOf(item) && `Origen: ${sourceOf(item)}`,
                 item.topic && "YouTube Music",
               ]
                 .filter(Boolean)

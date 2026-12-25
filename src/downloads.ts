@@ -11,7 +11,7 @@ export const FORMATS: { value: AudioFormat; label: string; short: string; hint: 
     value: "best",
     short: "ORIGINAL",
     label: "Máxima calidad · original",
-    hint: "El audio tal cual lo da la web, sin recodificar (Opus o AAC). Con portada y metadatos.",
+    hint: "El audio tal cual lo da la web, sin recodificar (Opus o AAC). Muchos reproductores MP3 y coches no leen Opus.",
   },
   {
     value: "alac",
@@ -50,6 +50,10 @@ export const FORMATS: { value: AudioFormat; label: string; short: string; hint: 
     hint: "La máxima resolución (4K, 8K) con subtítulos. MKV: usa VLC o IINA; QuickTime no lo abre.",
   },
 ];
+
+/** Lo que hace «original» si se evita Opus. */
+export const NO_OPUS_HINT =
+  "El audio tal cual lo da la web, en un formato que lee casi cualquier reproductor (en YouTube, AAC). Si solo está en Opus, se pasa a MP3.";
 
 export const formatShort = (f: AudioFormat) => FORMATS.find((x) => x.value === f)?.short ?? f.toUpperCase();
 
@@ -129,13 +133,13 @@ export function defaultOutputDir(): Promise<string> {
   return invoke<string>("default_output_dir");
 }
 
-export function startDownload(d: Download, onEvent: (e: DownloadEvent) => void): Promise<void> {
+export function startDownload(d: Download, avoidOpus: boolean, onEvent: (e: DownloadEvent) => void): Promise<void> {
   const channel = new Channel<DownloadEvent>();
   channel.onmessage = onEvent;
   return invoke("start_download", {
     id: d.id,
     url: d.url,
-    format: d.format,
+    format: d.format === "best" && avoidOpus ? "compatible" : d.format,
     target: {
       outputDir: d.outputDir,
       subfolder: d.playlist,
@@ -166,6 +170,13 @@ export interface SourceAudio {
   codec: string;
   kbps: number | null;
   lossless: boolean;
+  /** Mejor audio que no es Opus, si lo hay. */
+  compatible?: SourceAudio | null;
+}
+
+/** El audio que se bajará de verdad: si se evita Opus en «original», la mejor alternativa que haya. */
+export function chosenSource(s: SourceAudio | null | undefined, format: AudioFormat, avoidOpus: boolean) {
+  return format === "best" && avoidOpus ? (s?.compatible ?? s) : s;
 }
 
 export const sourceLabel = (s: SourceAudio | null | undefined) =>

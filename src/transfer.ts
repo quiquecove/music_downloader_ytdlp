@@ -9,6 +9,8 @@ export interface TransferSettings {
   dest: string;
   codec: Codec;
   kbps: Bitrate;
+  /** Con calidad original, pasar a MP3 lo que esté en Opus. */
+  convertOpus: boolean;
 }
 
 export const CODECS: { value: Codec; label: string }[] = [
@@ -25,13 +27,14 @@ export const BITRATES: { value: Bitrate; label: string }[] = [
 const KEY = "transfer";
 
 export function loadTransferSettings(): TransferSettings {
-  const fallback: TransferSettings = { dest: "", codec: "original", kbps: 192 };
+  const fallback: TransferSettings = { dest: "", codec: "original", kbps: 192, convertOpus: true };
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}");
     return {
       dest: typeof raw.dest === "string" ? raw.dest : fallback.dest,
       codec: CODECS.some((c) => c.value === raw.codec) ? raw.codec : fallback.codec,
       kbps: BITRATES.some((b) => b.value === raw.kbps) ? raw.kbps : fallback.kbps,
+      convertOpus: typeof raw.convertOpus === "boolean" ? raw.convertOpus : fallback.convertOpus,
     };
   } catch {
     return fallback;
@@ -78,7 +81,10 @@ function request(settings: TransferSettings, library: string, collections: Colle
   return {
     dest: settings.dest,
     library,
-    shrink: settings.codec === "original" ? null : { codec: settings.codec, kbps: settings.kbps },
+    quality: {
+      shrink: settings.codec === "original" ? null : { codec: settings.codec, kbps: settings.kbps },
+      convertOpus: settings.convertOpus,
+    },
     groups: collections.map((c) => ({
       folder: targetFolder(c),
       playlist: c.key !== "f:",

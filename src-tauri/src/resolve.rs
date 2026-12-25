@@ -28,6 +28,9 @@ pub struct SourceAudio {
     pub codec: String,
     pub kbps: Option<u32>,
     pub lossless: bool,
+    /// La mejor evitando Opus, si hay alguna.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compatible: Option<Box<SourceAudio>>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -87,12 +90,23 @@ fn codec_name(acodec: &str) -> (String, bool) {
     (name.to_string(), lossless)
 }
 
-/// Mejor pista de audio entre los formatos: la de más bitrate, prefiriendo las que son solo audio.
+/// Mejor pista de audio entre los formatos, y la mejor que se bajaría evitando Opus.
 fn source_audio(v: &Value) -> Option<SourceAudio> {
     let formats = v.get("formats")?.as_array()?;
+    let mut source = best_audio(formats, |_| true)?;
+    // Los mismos códecs que descarta el formato "compatible" (ver `download.rs`).
+    source.compatible = best_audio(formats, |c| {
+        !c.contains("opus") && !c.starts_with("ec-3") && !c.starts_with("ac-3")
+    })
+    .map(Box::new);
+    Some(source)
+}
+
+/// La de más bitrate, prefiriendo las que son solo audio.
+fn best_audio(formats: &[Value], accepts: impl Fn(&str) -> bool) -> Option<SourceAudio> {
     let best = formats
         .iter()
-        .filter(|f| str_field(f, "acodec").is_some_and(|c| c != "none"))
+        .filter(|f| str_field(f, "acodec").is_some_and(|c| c != "none" && accepts(&c)))
         .max_by(|a, b| {
             let key = |f: &Value| {
                 let audio_only = str_field(f, "vcodec").is_none_or(|c| c == "none");
@@ -114,6 +128,7 @@ fn source_audio(v: &Value) -> Option<SourceAudio> {
         codec,
         kbps,
         lossless,
+        compatible: None,
     })
 }
 
@@ -328,7 +343,13 @@ mod tests {
                     Some(SourceAudio {
                         codec: "Opus".into(),
                         kbps: Some(160),
-                        lossless: false
+                        lossless: false,
+                        compatible: Some(Box::new(SourceAudio {
+                            codec: "AAC".into(),
+                            kbps: Some(130),
+                            lossless: false,
+                            compatible: None,
+                        })),
                     })
                 );
             }

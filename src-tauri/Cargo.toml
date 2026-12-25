@@ -1,6 +1,6 @@
 [package]
 name = "music-downloader-desktop"
-version = "0.5.1"
+version = "0.5.2"
 description = "App de escritorio para descargar música con yt-dlp"
 authors = ["quiquecove"]
 edition = "2024"
@@ -33,6 +33,13 @@ tauri-plugin-process = "2"
 lofty = "0.26.0"
 percent-encoding = "2.3.2"
 ebur128 = "0.1.11"
+
+# Contador de cambios del portapapeles (ver clipboard.rs). Ya venían con Tauri.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_DataExchange"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

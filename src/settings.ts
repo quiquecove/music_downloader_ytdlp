@@ -9,6 +9,8 @@ export interface Settings {
   concurrency: number;
   /** Ofrecer los enlaces que se copian en el portapapeles. */
   watchClipboard: boolean;
+  /** En «original», no bajar Opus (muchos reproductores MP3 no lo leen). */
+  avoidOpus: boolean;
   /** Guardar en carpetas Artista/Álbum/NN - Título. */
   organize: boolean;
   /** Buscar la versión oficial de YouTube Music de los vídeos. */
@@ -32,7 +34,7 @@ export function loadSettings(): Partial<Settings> {
     if (Number.isInteger(raw.concurrency) && raw.concurrency >= 1 && raw.concurrency <= 5) {
       s.concurrency = raw.concurrency;
     }
-    for (const key of ["watchClipboard", "organize", "preferOfficial", "musicbrainz"] as const) {
+    for (const key of ["watchClipboard", "avoidOpus", "organize", "preferOfficial", "musicbrainz"] as const) {
       if (typeof raw[key] === "boolean") s[key] = raw[key];
     }
     const c = raw.credentials;

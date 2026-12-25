@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prueba de humo del ffmpeg mínimo con el yt-dlp real, sin depender de YouTube.
 
-Sirve una página local con un audio y una portada y la descarga con los cinco presets de
+Sirve una página local con un audio y una portada y la descarga con los presets de audio de
 la app, usando las mismas opciones de postprocesado que src-tauri/src/download.rs
 (si cambian allí, hay que actualizarlas aquí). Comprueba códec, portada cuadrada,
 artista/título limpios y número de pista. También convierte cada descarga como «Pasar al
@@ -28,7 +28,10 @@ TITLE_NOISE = (
     r"|videoclip|video\s+oficial|audio\s+oficial|clip\s+oficial|hd|hq|4k)(?:\s+oficial)?[\)\]]"
 )
 
-EXPECTED_CODEC = {"best": None, "alac": "alac", "flac": "flac", "mp3": "mp3", "wav": "pcm_s16le"}
+# "compatible" es "original" sin Opus: con el .webm tiene que salir MP3 y con el .m4a, el AAC tal cual.
+COMPATIBLE_SELECTOR = "bestaudio[acodec!*=?opus][acodec!^=?ec-3][acodec!^=?ac-3]/bestaudio/best"
+COMPATIBLE_CODEC = {"opus.html": "mp3", "aac.html": "aac"}
+EXPECTED_CODEC = {"best": None, "compatible": None, "alac": "alac", "flac": "flac", "mp3": "mp3", "wav": "pcm_s16le"}
 
 
 def page(audio: str, cover: str, port: int) -> str:
@@ -47,7 +50,8 @@ def ytdlp_args(fmt: str, ffmpeg_dir: str, out: str, url: str) -> list[str]:
     args = [
         "--no-simulate", "--no-playlist", "--no-mtime", "--no-warnings",
         "--ffmpeg-location", ffmpeg_dir,
-        "-f", "bestaudio/best", "-x", "--audio-format", fmt, "--embed-metadata",
+        "-f", COMPATIBLE_SELECTOR if fmt == "compatible" else "bestaudio/best",
+        "-x", "--audio-format", "webm>mp3/opus>mp3/best" if fmt == "compatible" else fmt, "--embed-metadata",
         "-P", out, "-o", "%(artist,creator,uploader|Desconocido)s - %(title)s.%(ext)s",
         "--replace-in-metadata", "uploader,channel,artist,creator", r"\s*(?:- Topic|VEVO)$", "",
         "--replace-in-metadata", "title,track", TITLE_NOISE, "",
@@ -64,7 +68,7 @@ def ytdlp_args(fmt: str, ffmpeg_dir: str, out: str, url: str) -> list[str]:
         ]
     if fmt == "alac":
         args += ["--postprocessor-args", "ExtractAudio:-c:a alac"]
-    if fmt == "mp3":
+    if fmt in ("mp3", "compatible"):
         args += ["--audio-quality", "0"]
     return args + ["--", url]
 
@@ -181,6 +185,8 @@ def main() -> int:
             pics = [s for s in streams if s.get("disposition", {}).get("attached_pic")]
 
             problems = []
+            if fmt == "compatible":
+                codec = COMPATIBLE_CODEC[name]
             if codec and streams[0].get("codec_name") != codec:
                 problems.append(f"códec {streams[0].get('codec_name')} (esperaba {codec})")
             if fmt != "wav":

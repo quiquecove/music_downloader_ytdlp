@@ -2479,11 +2479,12 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "music-downloader-desktop"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "ebur128",
  "fs4",
  "lofty",
+ "objc2-app-kit",
  "percent-encoding",
  "serde",
  "serde_json",
@@ -2497,6 +2498,7 @@ dependencies = [
  "tauri-plugin-shell",
  "tauri-plugin-updater",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

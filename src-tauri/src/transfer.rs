@@ -1,7 +1,8 @@
 //! "Pasar al móvil": copia playlists y discos de la biblioteca a un USB, una tarjeta o una
 //! carpeta sincronizada.
 //!
-//! Por defecto los archivos se copian tal cual (calidad original). Si se pide ahorrar espacio,
+//! Por defecto los archivos se copian tal cual (calidad original), salvo los Opus, que muchos
+//! reproductores MP3 y coches no leen y se pasan a MP3 (se puede desactivar). Si se pide ahorrar espacio,
 //! ffmpeg convierte a AAC o MP3 solo lo que ocupa más que la calidad elegida, y lofty pasa las
 //! etiquetas y una portada reducida.
 //!
@@ -54,6 +55,21 @@ pub struct Shrink {
     pub kbps: u32,
 }
 
+/// Cómo se pasa la música.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Quality {
+    pub shrink: Option<Shrink>,
+    /// Con calidad original, pasar a MP3 lo que esté en Opus.
+    pub convert_opus: bool,
+}
+
+/// Sobrado para que no se note el paso de Opus (~130-160 kbps) a MP3.
+const FROM_OPUS: Shrink = Shrink {
+    codec: Codec::Mp3,
+    kbps: 256,
+};
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Song {
     pub path: String,
@@ -95,9 +111,13 @@ impl Action {
 
 /// Qué hacer con una canción. Lo que ya está en el formato pedido y no lo supera se copia sin
 /// recodificar, y nunca se usa un bitrate por encima de lo que aporta el original.
-pub fn decide(ext: &str, bitrate: Option<u32>, shrink: Option<Shrink>) -> Action {
-    let Some(want) = shrink else {
-        return Action::Copy;
+pub fn decide(ext: &str, bitrate: Option<u32>, quality: Quality) -> Action {
+    let Some(want) = quality.shrink else {
+        return if quality.convert_opus && ext == "opus" {
+            Action::Convert(FROM_OPUS)
+        } else {
+            Action::Copy
+        };
     };
     let lossless = matches!(ext, "flac" | "wav") || bitrate.is_some_and(|b| b > LOSSY_MAX_KBPS);
     if lossless {
@@ -209,12 +229,7 @@ fn file_size(path: &Path) -> Option<u64> {
 }
 
 /// Decide qué se copia, qué se convierte y qué ya está. Un trabajo por canción, por grupos.
-fn plan(
-    dest: &Path,
-    groups: &[Group],
-    shrink: Option<Shrink>,
-    manifest: &Manifest,
-) -> Vec<Vec<Job>> {
+fn plan(dest: &Path, groups: &[Group], quality: Quality, manifest: &Manifest) -> Vec<Vec<Job>> {
     // Los USB suelen ir en FAT/exFAT, que no distingue mayúsculas.
     let mut taken: HashSet<String> = HashSet::new();
     groups
@@ -242,7 +257,7 @@ fn plan(
                         n += 1;
                     };
 
-                    let action = decide(&ext, song.bitrate, shrink);
+                    let action = decide(&ext, song.bitrate, quality);
                     let file = match action {
                         Action::Copy => format!("{stem}.{ext}"),
                         Action::Convert(s) => match s.codec {
@@ -617,11 +632,11 @@ fn write_playlist(
 fn run(
     cx: &Context,
     groups: &[Group],
-    shrink: Option<Shrink>,
+    quality: Quality,
     on_progress: &(dyn Fn(Progress) + Sync),
 ) -> Summary {
     let manifest = Manifest::load(cx.dest);
-    let planned = plan(cx.dest, groups, shrink, &manifest);
+    let planned = plan(cx.dest, groups, quality, &manifest);
     let pending: Vec<&Job> = planned
         .iter()
         .flatten()
@@ -736,11 +751,11 @@ pub async fn transfer_plan(
     dest: String,
     library: String,
     groups: Vec<Group>,
-    shrink: Option<Shrink>,
+    quality: Quality,
 ) -> Result<Plan, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dest = check_dest(&dest, &library)?;
-        let jobs: Vec<Job> = plan(&dest, &groups, shrink, &Manifest::load(&dest))
+        let jobs: Vec<Job> = plan(&dest, &groups, quality, &Manifest::load(&dest))
             .into_iter()
             .flatten()
             .collect();
@@ -771,7 +786,7 @@ pub async fn transfer_start(
     dest: String,
     library: String,
     groups: Vec<Group>,
-    shrink: Option<Shrink>,
+    quality: Quality,
     on_progress: Channel<Progress>,
 ) -> Result<Summary, String> {
     let cancel = Arc::new(AtomicBool::new(false));
@@ -796,7 +811,7 @@ pub async fn transfer_start(
             tmp: &tmp,
             cancel: &cancel,
         };
-        let summary = run(&cx, &groups, shrink, &|p| {
+        let summary = run(&cx, &groups, quality, &|p| {
             let _ = on_progress.send(p);
         });
         let _ = std::fs::remove_dir_all(&tmp);
@@ -839,27 +854,59 @@ mod tests {
         kbps: 192,
     };
 
+    const ORIGINAL: Quality = Quality {
+        shrink: None,
+        convert_opus: false,
+    };
+    fn shrink(s: Shrink) -> Quality {
+        Quality {
+            shrink: Some(s),
+            ..ORIGINAL
+        }
+    }
+
     #[test]
     fn keeps_the_original_unless_asked() {
-        assert_eq!(decide("flac", Some(900), None), Action::Copy);
-        assert_eq!(decide("opus", Some(130), None), Action::Copy);
+        assert_eq!(decide("flac", Some(900), ORIGINAL), Action::Copy);
+        assert_eq!(decide("opus", Some(130), ORIGINAL), Action::Copy);
+    }
+
+    #[test]
+    fn converts_only_opus_for_mp3_players() {
+        let q = Quality {
+            convert_opus: true,
+            ..ORIGINAL
+        };
+        assert_eq!(decide("opus", Some(130), q), Action::Convert(FROM_OPUS));
+        for ext in ["flac", "m4a", "mp3", "ogg", "wav"] {
+            assert_eq!(decide(ext, Some(130), q), Action::Copy);
+        }
+        // Si además se pide ahorrar espacio, manda el formato elegido.
+        let q = Quality {
+            shrink: Some(AAC),
+            ..q
+        };
+        assert_eq!(
+            decide("opus", Some(130), q),
+            Action::Convert(Shrink { kbps: 160, ..AAC })
+        );
     }
 
     #[test]
     fn converts_only_what_saves_space() {
         // Sin pérdida (también ALAC, que va en .m4a): a la calidad elegida.
-        assert_eq!(decide("flac", Some(900), Some(AAC)), Action::Convert(AAC));
-        assert_eq!(decide("m4a", Some(850), Some(AAC)), Action::Convert(AAC));
+        assert_eq!(decide("flac", Some(900), shrink(AAC)), Action::Convert(AAC));
+        assert_eq!(decide("m4a", Some(850), shrink(AAC)), Action::Convert(AAC));
         // Ya está en ese formato y no ocupa más: tal cual.
-        assert_eq!(decide("m4a", Some(129), Some(AAC)), Action::Copy);
-        assert_eq!(decide("mp3", Some(192), Some(MP3)), Action::Copy);
-        assert_eq!(decide("mp3", Some(320), Some(MP3)), Action::Convert(MP3));
+        assert_eq!(decide("m4a", Some(129), shrink(AAC)), Action::Copy);
+        assert_eq!(decide("mp3", Some(192), shrink(MP3)), Action::Copy);
+        assert_eq!(decide("mp3", Some(320), shrink(MP3)), Action::Convert(MP3));
         // Con pérdida en otro formato: sin inflarlo por encima del original.
         assert_eq!(
-            decide("opus", Some(130), Some(AAC)),
+            decide("opus", Some(130), shrink(AAC)),
             Action::Convert(Shrink { kbps: 160, ..AAC })
         );
-        assert_eq!(decide("opus", None, Some(AAC)), Action::Convert(AAC));
+        assert_eq!(decide("opus", None, shrink(AAC)), Action::Convert(AAC));
     }
 
     /// Carpeta temporal que se borra al acabar.
@@ -889,7 +936,7 @@ mod tests {
             std::fs::write(self.path("lib/Verano").join(name), data).unwrap();
             self.song(name, 900)
         }
-        fn run(&self, songs: &[Song], shrink: Option<Shrink>, cancel: bool) -> Summary {
+        fn run(&self, songs: &[Song], quality: Quality, cancel: bool) -> Summary {
             let groups = [Group {
                 folder: "Verano".into(),
                 playlist: true,
@@ -903,7 +950,7 @@ mod tests {
                     cancel: &AtomicBool::new(cancel),
                 },
                 &groups,
-                shrink,
+                quality,
                 &|_| {},
             )
         }
@@ -941,7 +988,7 @@ mod tests {
     fn copies_as_is_and_only_what_is_new() {
         let t = Temp::new("copy");
         let a = t.write("01 - Uno.flac", "uno");
-        let s = t.run(std::slice::from_ref(&a), None, false);
+        let s = t.run(std::slice::from_ref(&a), ORIGINAL, false);
         assert_eq!((s.copied, s.converted, s.present), (1, 0, 0));
         assert_eq!(t.read("01 - Uno.flac"), "uno");
         assert_eq!(
@@ -950,13 +997,13 @@ mod tests {
         );
 
         let b = t.write("02 - Dos.flac", "dos");
-        let s = t.run(&[a.clone(), b.clone()], None, false);
+        let s = t.run(&[a.clone(), b.clone()], ORIGINAL, false);
         assert_eq!((s.copied, s.present), (1, 1));
         assert!(t.read("Verano.m3u8").ends_with("02 - Dos.flac\n"));
 
         // Si cambia el original, se actualiza la copia.
         t.write("01 - Uno.flac", "uno nuevo");
-        let s = t.run(&[a, b], None, false);
+        let s = t.run(&[a, b], ORIGINAL, false);
         assert_eq!((s.copied, s.present), (1, 1));
         assert_eq!(t.read("01 - Uno.flac"), "uno nuevo");
         assert_eq!(t.usb(), ["01 - Uno.flac", "02 - Dos.flac", "Verano.m3u8"]);
@@ -969,7 +1016,7 @@ mod tests {
         std::fs::create_dir_all(t.path("usb/Verano")).unwrap();
         std::fs::write(t.path("usb/Verano/Uno.flac"), "del usuario").unwrap();
         std::fs::write(t.path("usb/Verano/Verano.m3u8"), "del usuario").unwrap();
-        let s = t.run(&[a], None, false);
+        let s = t.run(&[a], ORIGINAL, false);
         assert_eq!((s.copied, s.present), (0, 1));
         assert_eq!(t.read("Uno.flac"), "del usuario");
         assert_eq!(t.read("Verano.m3u8"), "del usuario");
@@ -980,7 +1027,7 @@ mod tests {
         let t = Temp::new("names");
         let a = t.write("Uno.flac", "a");
         let b = t.write("Uno.mp3", "b");
-        assert_eq!(t.run(&[a, b], None, false).copied, 2);
+        assert_eq!(t.run(&[a, b], ORIGINAL, false).copied, 2);
         assert_eq!(t.usb(), ["Uno (2).mp3", "Uno.flac", "Verano.m3u8"]);
     }
 
@@ -988,7 +1035,7 @@ mod tests {
     fn a_missing_song_does_not_stop_the_rest() {
         let t = Temp::new("missing");
         let songs = [t.song("No está.flac", 900), t.write("Uno.flac", "a")];
-        let s = t.run(&songs, None, false);
+        let s = t.run(&songs, ORIGINAL, false);
         assert_eq!((s.copied, s.failed.len()), (1, 1));
         assert!(s.stopped.is_none());
         assert_eq!(t.usb(), ["Uno.flac", "Verano.m3u8"]);
@@ -998,10 +1045,10 @@ mod tests {
     fn stops_if_the_usb_is_gone_or_it_is_cancelled() {
         let t = Temp::new("gone");
         let songs = [t.write("Uno.flac", "a"), t.write("Dos.flac", "b")];
-        let s = t.run(&songs, None, true);
+        let s = t.run(&songs, ORIGINAL, true);
         assert!(s.cancelled && s.copied == 0);
         std::fs::remove_dir_all(t.path("usb")).unwrap();
-        let s = t.run(&songs, None, false);
+        let s = t.run(&songs, ORIGINAL, false);
         assert_eq!(s.stopped.as_deref(), Some(DEST_GONE));
         assert!(!t.path("usb").exists());
     }
@@ -1067,12 +1114,12 @@ mod tests {
 
         let song = t.song(&format!("01 - Artista - Canción.{ext}"), 900);
         let songs = std::slice::from_ref(&song);
-        t.run(songs, None, false);
-        for (shrink, file) in [
+        t.run(songs, ORIGINAL, false);
+        for (to, file) in [
             (AAC, "01 - Artista - Canción.m4a"),
             (MP3, "01 - Artista - Canción.mp3"),
         ] {
-            let s = t.run(songs, Some(shrink), false);
+            let s = t.run(songs, shrink(to), false);
             assert_eq!((s.copied, s.converted), (1, 1), "{:?}", s.failed);
             // La copia en el formato anterior se sustituye: no quedan las dos.
             assert_eq!(t.usb(), [file, "Verano.m3u8"]);
@@ -1090,7 +1137,7 @@ mod tests {
             assert!(cover.data().len() < big.len());
         }
         // Otra vez igual: nada que hacer.
-        assert_eq!(t.run(songs, Some(MP3), false).present, 1);
+        assert_eq!(t.run(songs, shrink(MP3), false).present, 1);
         assert_eq!(std::fs::read_dir(t.path("tmp")).unwrap().count(), 1); // solo cover.png
     }
 }

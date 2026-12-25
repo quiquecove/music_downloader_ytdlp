@@ -1949,3 +1949,9 @@ button.secondary.selected-btn {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* Enlaces copiados: fijo encima de la zona con scroll. */
+.clipboard-banner {
+  flex-shrink: 0;
+  margin: 12px 24px 0;
+}

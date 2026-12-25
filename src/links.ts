@@ -70,6 +70,15 @@ export function isKnownMediaUrl(url: string): boolean {
   }
 }
 
+/**
+ * Clave de lo que hay copiado, para no ofrecer dos veces la misma copia (null = no hay enlaces).
+ * `change` es el contador de cambios del portapapeles: si se vuelve a copiar el mismo enlace, sube.
+ * Solo lleva los enlaces, nunca el resto del texto copiado.
+ */
+export function clipboardKey(links: string[], change: number | null): string | null {
+  return links.length > 0 ? [change ?? "", ...links].join("\n") : null;
+}
+
 /** Enlaces del portapapeles que merece la pena ofrecer. */
 export function clipboardLinks(text: string): string[] {
   return extractUrls(text).filter(isKnownMediaUrl);

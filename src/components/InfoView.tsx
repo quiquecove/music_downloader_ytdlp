@@ -148,7 +148,8 @@ export function InfoView({ ytdlpVersion, credentials, onCredentials }: Props) {
           </li>
           <li>
             <strong>«Máxima calidad · original»</strong> guarda el audio tal cual, sin recodificar. Es la mejor opción
-            si tu reproductor lo abre.
+            si tu reproductor lo abre. Con «Evitar Opus» se baja en AAC, que leen casi todos los reproductores MP3 y
+            coches; en YouTube la diferencia de calidad con Opus es muy pequeña.
           </li>
           <li>
             <strong>ALAC</strong> es la mejor opción para Apple Music, el Finder y el iPhone: sin pérdida y con la
