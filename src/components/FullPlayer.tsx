@@ -63,7 +63,7 @@ export function FullPlayer({ player: p, own, onClose }: Props) {
   if (!t) return null;
 
   const max = p.duration || t.duration || 0;
-  const cover = coverSrc(t.path);
+  const cover = coverSrc(t);
   const upcoming = p.queue.slice(p.index + 1, p.index + 1 + UPCOMING);
   const status = p.converting ? "Preparando el archivo para reproducirlo…" : p.error;
 
@@ -180,7 +180,7 @@ export function FullPlayer({ player: p, own, onClose }: Props) {
           <ol>
             {upcoming.map((it, i) => (
               <li key={it.uid} onDoubleClick={() => p.jump(p.index + 1 + i)} title="Doble clic para escucharla">
-                <Thumb src={coverSrc(it.track.path)} size={40} />
+                <Thumb src={coverSrc(it.track)} size={40} />
                 <div className="track-text">
                   <span className="title">{it.track.title}</span>
                   <span className="meta">{trackArtist(it.track)}</span>

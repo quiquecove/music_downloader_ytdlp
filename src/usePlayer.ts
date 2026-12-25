@@ -215,7 +215,7 @@ export function usePlayer() {
       setDuration(0);
       return;
     }
-    audio.src = audioSrc(current.path);
+    audio.src = audioSrc(current);
     setTime(0);
     setDuration(current.duration ?? 0);
     if (restorePosition.current > 0) {
@@ -449,7 +449,7 @@ export function usePlayer() {
           title: current.title,
           artist: trackArtist(current),
           album: current.album ?? "",
-          artwork: [{ src: coverSrc(current.path) }],
+          artwork: [{ src: coverSrc(current) }],
         })
       : null;
   }, [current]);
@@ -511,6 +511,26 @@ export function usePlayer() {
     /** Temporizador de apagado (null = quitado). */
     sleepTimer,
     setSleepTimer,
+    /** Una canción editada: datos nuevos en la cola y, si está sonando, se sigue con el archivo nuevo. */
+    update: (track: Track) => {
+      const q = queueRef.current;
+      if (!q.items.some((i) => i.track.path === track.path)) return;
+      setQueue((s) => ({
+        ...s,
+        items: s.items.map((i) =>
+          i.track.path === track.path ? { ...i, track: { ...track, folder: i.track.folder } } : i,
+        ),
+      }));
+      // La copia convertida no cambia: solo hay que recargar si suena el archivo original.
+      if (q.items[q.index]?.track.path !== track.path || fallbackTried.current || !audio.getAttribute("src")) return;
+      const at = audio.currentTime;
+      audio.src = audioSrc(track);
+      if (at > 0) audio.currentTime = at;
+      if (wantPlay.current) playAudio();
+    },
+    /** Quita de la cola una canción que ya no está en el disco. */
+    removePath: (path: string) =>
+      setQueue((q) => q.items.filter((i) => i.track.path === path).reduce((s, i) => remove(s, i.uid), q)),
     settings,
     setSettings: (patch: Partial<PlayerSettings>) => setSettingsState((s) => ({ ...s, ...patch })),
     /** Sonoridad de la canción actual (LUFS), si ya se ha medido. */

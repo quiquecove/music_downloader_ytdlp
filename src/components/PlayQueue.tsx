@@ -85,7 +85,7 @@ export function PlayQueue({ player: p, shortcuts, showSettings, onToggleSettings
               <span className="grip" aria-hidden="true">
                 <Icon name="grip" size={16} />
               </span>
-              <Thumb src={coverSrc(t.path)} size={36} />
+              <Thumb src={coverSrc(t)} size={36} />
               <div className="track-text">
                 <span className="title" title={t.title}>
                   {i === p.index && <span className="now-badge">{p.playing ? "Sonando" : "En pausa"}</span>}

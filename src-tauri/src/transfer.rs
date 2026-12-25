@@ -433,7 +433,7 @@ fn copy_file(dest: &Path, from: &Path, to: &Path, cancel: &AtomicBool) -> Result
     Ok(total)
 }
 
-fn ffmpeg_command(ffmpeg: &Path) -> Command {
+pub fn ffmpeg_command(ffmpeg: &Path) -> Command {
     let mut cmd = Command::new(ffmpeg);
     cmd.stdin(Stdio::null());
     #[cfg(windows)]

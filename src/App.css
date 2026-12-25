@@ -1662,6 +1662,87 @@ button.inline-link {
   }
 }
 
+/* Limpiar la biblioteca. */
+.cleanup label.check {
+  margin: 0;
+}
+
+.duplicate-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.duplicate-actions button {
+  padding: 4px 10px;
+  font-size: 0.85rem;
+}
+
+/* Editar una canción. */
+.edit-track {
+  width: min(600px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 20px;
+  color: inherit;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.edit-track::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.edit-track form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.edit-track h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.edit-main {
+  display: flex;
+  gap: 16px;
+}
+
+.edit-cover {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.edit-cover button {
+  padding: 4px 10px;
+  font-size: 0.85rem;
+}
+
+.edit-fields {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.edit-fields label {
+  color: inherit;
+}
+
+.edit-results {
+  max-height: 230px;
+  padding-right: 12px;
+  overflow-y: auto;
+}
+
+.edit-track .actions {
+  justify-content: flex-end;
+}
+
 /* --- Reproductor a pantalla completa ------------------------------------------------------ */
 
 .cover-btn {
