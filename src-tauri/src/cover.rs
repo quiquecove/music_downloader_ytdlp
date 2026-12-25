@@ -64,18 +64,22 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn download(url: &str) -> Result<Vec<u8>, String> {
+/// Descarga una imagen, sin comprobar el formato.
+pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
         .build()
         .new_agent();
     let mut resp = agent.get(url).call().map_err(|e| e.to_string())?;
-    let bytes = resp
-        .body_mut()
+    resp.body_mut()
         .with_config()
         .limit(15 * 1024 * 1024)
         .read_to_vec()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+}
+
+fn download(url: &str) -> Result<Vec<u8>, String> {
+    let bytes = fetch(url)?;
     // Solo JPEG o PNG, que es lo que dan Spotify y Tidal.
     let is_image = bytes.starts_with(&[0xFF, 0xD8, 0xFF]) || bytes.starts_with(b"\x89PNG");
     if is_image {

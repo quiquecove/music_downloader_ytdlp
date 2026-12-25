@@ -8,6 +8,7 @@ mod musicbrainz;
 mod resolve;
 mod search;
 mod streaming;
+mod tags;
 mod transfer;
 mod updater;
 
@@ -56,6 +57,10 @@ pub fn run() {
             library::library_tracks,
             library::player_fallback,
             loudness::track_loudness,
+            tags::cover_prepare,
+            tags::missing_covers,
+            tags::track_edit,
+            tags::track_trash,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

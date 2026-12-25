@@ -300,7 +300,7 @@ function Row({ group: g, checked, disabled, onToggle }: RowProps) {
     <li>
       <label className="track-row clickable">
         <input type="checkbox" checked={checked} disabled={disabled} onChange={onToggle} />
-        <Thumb src={coverSrc(g.tracks[0].path)} size={40} />
+        <Thumb src={coverSrc(g.tracks[0])} size={40} />
         <div className="track-text">
           <span className="title">{g.name}</span>
           <span className="meta">

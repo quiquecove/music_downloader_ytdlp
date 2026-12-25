@@ -27,7 +27,7 @@ export function PlayerBar({ player: p, queueOpen, onToggleQueue, onFullScreen, m
     <div className="player-bar" role="region" aria-label="Reproductor">
       <div className="player-now">
         <button type="button" className="cover-btn" title="Pantalla completa" onClick={onFullScreen}>
-          <Thumb key={t.path} src={coverSrc(t.path)} size={48} />
+          <Thumb key={t.path} src={coverSrc(t)} size={48} />
         </button>
         <div className="player-text">
           <strong title={t.title}>{t.title}</strong>

@@ -14,6 +14,8 @@ import {
 } from "../library";
 import type { Player } from "../usePlayer";
 import type { Transfer } from "../useTransfer";
+import { CleanupView } from "./CleanupView";
+import { EditTrack } from "./EditTrack";
 import { Icon } from "./Icon";
 import { Thumb } from "./Thumb";
 import { TransferView } from "./TransferView";
@@ -46,6 +48,9 @@ export function LibraryView({ dir, version, player, transfer, onChooseFolder }: 
   const [open, setOpen] = useState<string | null>(null);
   /** "Pasar al móvil" abierto, con la playlist o el disco que sale marcado (null = ninguno). */
   const [transferring, setTransferring] = useState<{ initial: string | null } | null>(null);
+  /** «Limpiar» abierto: repetidas y sin portada. */
+  const [cleaning, setCleaning] = useState(false);
+  const [editing, setEditing] = useState<Track | null>(null);
   const [limit, setLimit] = useState(PAGE);
   const [reload, setReload] = useState(0);
 
@@ -82,6 +87,43 @@ export function LibraryView({ dir, version, player, transfer, onChooseFolder }: 
   useEffect(() => setLimit(PAGE), [query, mode]);
 
   const all = tracks ?? [];
+
+  // Se cambia solo esa canción en la lista: no hace falta volver a leer la carpeta.
+  const changed = (track: Track) => {
+    setTracks((list) => list && list.map((t) => (t.path === track.path ? track : t)));
+    player.update(track);
+  };
+  const trashed = (path: string) => {
+    setTracks((list) => list && list.filter((t) => t.path !== path));
+    player.removePath(path);
+  };
+  const editor = editing && (
+    <EditTrack
+      key={editing.path}
+      track={editing}
+      onSaved={(t) => {
+        changed(t);
+        setEditing(null);
+      }}
+      onClose={() => setEditing(null)}
+    />
+  );
+
+  if (cleaning) {
+    return (
+      <section className="list library">
+        <CleanupView
+          tracks={all}
+          player={player}
+          onEdit={setEditing}
+          onChanged={changed}
+          onTrashed={trashed}
+          onBack={() => setCleaning(false)}
+        />
+        {editor}
+      </section>
+    );
+  }
 
   if (transferring && all.length > 0) {
     return (
@@ -136,6 +178,15 @@ export function LibraryView({ dir, version, player, transfer, onChooseFolder }: 
         </button>
         <button
           type="button"
+          className="secondary icon-text"
+          disabled={all.length === 0}
+          onClick={() => setCleaning(true)}
+          title="Buscar canciones repetidas o sin portada"
+        >
+          <Icon name="clean" size={16} /> Limpiar
+        </button>
+        <button
+          type="button"
           className="icon-text"
           disabled={all.length === 0}
           onClick={() => player.play(all, undefined, true)}
@@ -183,6 +234,7 @@ export function LibraryView({ dir, version, player, transfer, onChooseFolder }: 
         <CollectionDetail
           collection={selected}
           player={player}
+          onEdit={setEditing}
           onBack={() => setOpen(null)}
           onTransfer={() => openTransfer(selected.key)}
         />
@@ -208,7 +260,7 @@ export function LibraryView({ dir, version, player, transfer, onChooseFolder }: 
           {groups.length === 0 && <p className="empty">Nada coincide con la búsqueda.</p>}
           {groups.map((g) => (
             <li key={g.key} className="track-row clickable" onClick={() => setOpen(g.key)}>
-              <Thumb src={coverSrc(g.tracks[0].path)} size={40} />
+              <Thumb src={coverSrc(g.tracks[0])} size={40} />
               <div className="track-text">
                 <span className="title">{g.name}</span>
                 <span className="meta">
@@ -224,7 +276,7 @@ export function LibraryView({ dir, version, player, transfer, onChooseFolder }: 
       {!selected && mode === "songs" && all.length > 0 && (
         <>
           {songs.length === 0 && <p className="empty">Nada coincide con la búsqueda.</p>}
-          <TrackList tracks={songs.slice(0, limit)} player={player} onPlay={(i) => player.play(songs, i)} showCover />
+          <TrackList tracks={songs.slice(0, limit)} player={player} onPlay={(i) => player.play(songs, i)} onEdit={setEditing} showCover />
           {songs.length > limit && (
             <button type="button" className="secondary" onClick={() => setLimit((l) => l + PAGE)}>
               Mostrar más ({songs.length - limit})
@@ -232,6 +284,7 @@ export function LibraryView({ dir, version, player, transfer, onChooseFolder }: 
           )}
         </>
       )}
+      {editor}
     </section>
   );
 }
@@ -240,7 +293,7 @@ function AlbumCard({ collection: g, player, onOpen }: { collection: Collection; 
   return (
     <article className="album-card" onClick={onOpen}>
       <div className="album-cover">
-        <Thumb src={coverSrc(g.tracks[0].path)} size={160} />
+        <Thumb src={coverSrc(g.tracks[0])} size={160} />
         <button
           type="button"
           className="icon-btn play album-play"
@@ -287,18 +340,19 @@ function CollectionButtons({ collection: g, player, compact }: { collection: Col
 interface DetailProps {
   collection: Collection;
   player: Player;
+  onEdit: (track: Track) => void;
   onBack: () => void;
   onTransfer: () => void;
 }
 
-function CollectionDetail({ collection: g, player, onBack, onTransfer }: DetailProps) {
+function CollectionDetail({ collection: g, player, onEdit, onBack, onTransfer }: DetailProps) {
   return (
     <div className="collection">
       <button type="button" className="secondary icon-text back" onClick={onBack}>
         <Icon name="back" size={16} /> Volver
       </button>
       <div className="collection-head">
-        <Thumb src={coverSrc(g.tracks[0].path)} size={112} />
+        <Thumb src={coverSrc(g.tracks[0])} size={112} />
         <div className="collection-info">
           <h2>{g.name}</h2>
           <span className="meta">
@@ -323,7 +377,7 @@ function CollectionDetail({ collection: g, player, onBack, onTransfer }: DetailP
           </div>
         </div>
       </div>
-      <TrackList tracks={g.tracks} player={player} onPlay={(i) => player.play(g.tracks, i)} numbered />
+      <TrackList tracks={g.tracks} player={player} onPlay={(i) => player.play(g.tracks, i)} onEdit={onEdit} numbered />
     </div>
   );
 }
@@ -332,11 +386,12 @@ interface TrackListProps {
   tracks: Track[];
   player: Player;
   onPlay: (index: number) => void;
+  onEdit: (track: Track) => void;
   numbered?: boolean;
   showCover?: boolean;
 }
 
-function TrackList({ tracks, player, onPlay, numbered, showCover }: TrackListProps) {
+function TrackList({ tracks, player, onPlay, onEdit, numbered, showCover }: TrackListProps) {
   const playing = player.current?.path;
   return (
     <ol className="track-list">
@@ -347,7 +402,7 @@ function TrackList({ tracks, player, onPlay, numbered, showCover }: TrackListPro
           onDoubleClick={() => onPlay(i)}
         >
           {numbered && <span className="index">{t.track ?? i + 1}</span>}
-          {showCover && <Thumb src={coverSrc(t.path)} size={36} />}
+          {showCover && <Thumb src={coverSrc(t)} size={36} />}
           <div className="track-text">
             <span className="title" title={t.title}>
               {t.title}
@@ -364,6 +419,9 @@ function TrackList({ tracks, player, onPlay, numbered, showCover }: TrackListPro
             </button>
             <button type="button" className="icon-btn" title="Añadir al final de la cola" onClick={() => player.add([t])}>
               <Icon name="add" size={16} />
+            </button>
+            <button type="button" className="icon-btn" title="Editar título, artista y portada" onClick={() => onEdit(t)}>
+              <Icon name="edit" size={16} />
             </button>
           </span>
         </li>

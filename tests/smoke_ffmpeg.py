@@ -110,6 +110,17 @@ def cover_problems(ffmpeg: str, work: str) -> list[str]:
         )
         if run.returncode != 0 or not run.stdout.startswith(b"\xff\xd8\xff"):
             problems.append(f"no reduce {os.path.basename(source)}: {run.stderr[-300:]!r}")
+    # Las portadas que se eligen al editar una canción: cover_args de tags.rs.
+    for source in (png, os.path.join(FIXTURES, "cover.jpg"), os.path.join(FIXTURES, "cover.webp")):
+        out = subprocess.run(
+            [*quiet, "-noautorotate", "-i", source,
+             "-vf", r"crop=min(iw\,ih):min(iw\,ih),scale=min(1000\,iw):-2", "-frames:v", "1",
+             "-pix_fmt", "yuvj420p", "-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "pipe:1"],
+            capture_output=True,
+        )
+        if not out.stdout.startswith(b"\xff\xd8\xff"):
+            problems.append(f"portada editada {os.path.basename(source)}: {out.stderr.decode().strip()}")
+
     # La carátula de Spotify/Tidal (cover.rs) también llega sin una extensión conocida.
     image, out = os.path.join(work, "a.mp3.cover.img"), os.path.join(work, "a.mp3.cover.tmp")
     audio = os.path.join(work, "a.mp3")

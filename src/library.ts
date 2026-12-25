@@ -32,8 +32,46 @@ export const readTracks = (paths: string[]) => invoke<Track[]>("library_tracks",
 /** Copia en AAC de una canción que el WebView no sabe reproducir. */
 export const fallbackFile = (path: string) => invoke<string>("player_fallback", { path });
 
-export const audioSrc = (path: string) => convertFileSrc(path);
-export const coverSrc = (path: string) => convertFileSrc(path, "cover");
+/** Etiquetas nuevas de una canción. `cover` es lo que devuelve `prepareCover` (null = la que tenga). */
+export interface TrackEdit {
+  title: string;
+  artist: string;
+  album: string;
+  cover: string | null;
+}
+/** Corrige las etiquetas del archivo (ver `tags.rs`) y devuelve la canción leída de nuevo. */
+export const editTrack = async (t: Track, edit: TrackEdit): Promise<Track> => ({
+  ...(await invoke<Track>("track_edit", { path: t.path, edit })),
+  folder: t.folder,
+});
+/** Deja lista una imagen (archivo o enlace) para usarla de portada. Devuelve su ruta. */
+export const prepareCover = (source: string) => invoke<string>("cover_prepare", { source });
+export const trashTrack = (path: string) => invoke<void>("track_trash", { path });
+
+const coverChecks = new Map<string, { modified: number | null; missing: boolean }>();
+/** Rutas de las canciones sin portada. Solo se vuelven a mirar los archivos que han cambiado. */
+export async function missingCovers(tracks: Track[]): Promise<Set<string>> {
+  const pending = tracks.filter((t) => {
+    const known = coverChecks.get(t.path);
+    return !known || known.modified !== t.modified;
+  });
+  // Por tandas: hay que leer cada archivo.
+  for (let i = 0; i < pending.length; i += 200) {
+    const batch = pending.slice(i, i + 200);
+    const missing = new Set(await invoke<string[]>("missing_covers", { paths: batch.map((t) => t.path) }));
+    for (const t of batch) coverChecks.set(t.path, { modified: t.modified, missing: missing.has(t.path) });
+  }
+  return new Set(tracks.filter((t) => coverChecks.get(t.path)?.missing).map((t) => t.path));
+}
+
+/** Un archivo; con la canción entera, el enlace cambia al editarla y no se usa lo que haya en caché. */
+type Source = string | Pick<Track, "path" | "modified">;
+const src = (source: Source, protocol?: string) =>
+  typeof source === "string"
+    ? convertFileSrc(source, protocol)
+    : `${convertFileSrc(source.path, protocol)}?v=${source.modified ?? 0}`;
+export const audioSrc = (source: Source) => src(source);
+export const coverSrc = (source: Source) => src(source, "cover");
 
 export const trackArtist = (t: Track) => t.artist ?? t.albumArtist ?? "Artista desconocido";
 

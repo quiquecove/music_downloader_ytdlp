@@ -92,6 +92,7 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 - **Calidad de origen**: la vista previa muestra el códec y el bitrate reales y avisa si conviertes audio con pérdida a FLAC/ALAC/WAV.
 - **Vista previa**: playlists y lotes de enlaces muestran portada, artista y duración con una casilla por canción. Lo que ya tienes descargado aparece desmarcado.
 - **Pasar al móvil**: en «Biblioteca», copia playlists o discos a un USB, una tarjeta o una carpeta sincronizada (iCloud Drive, Google Drive, OneDrive, Syncthing). Por defecto se mantiene la calidad original, salvo los `.opus`, que se pasan a MP3 a 256 kbps porque muchos reproductores no los leen (se puede desactivar); para ahorrar espacio se puede convertir a AAC o MP3 a 256, 192 o 128 kbps, con etiquetas y una portada más pequeña, sin tocar la biblioteca. Lo que ya ocupa menos se copia sin convertir y nunca se sube el bitrate por encima de lo que aporta el original. Cada playlist va en su carpeta con una lista `.m3u8` que guarda el orden. La siguiente vez solo se pasa lo nuevo o lo que ha cambiado: el destino lleva un `.music-downloader.json` con lo que puso la app. Si cambias de formato, la copia anterior se sustituye; los archivos que no puso la app no se tocan, y lo que quites de la biblioteca no se borra del móvil.
+- **Limpiar la biblioteca**: en «Biblioteca», «Limpiar» enseña las canciones repetidas (mismo título y artista, y casi la misma duración; un remix o un directo no cuentan) y las que no tienen portada. Lo que quites va a la papelera del sistema. Las portadas que faltan se pueden buscar todas juntas en YouTube Music: solo se ponen si el resultado es la misma canción. Con el lápiz de cualquier canción se corrigen título, artista, disco y portada, a mano o con los datos de YouTube Music. Cambia el archivo sin tocar el audio ni el nombre.
 - **Cookies del navegador**: para contenido que pide sesión, como YouTube Music Premium.
 - **Historial**: buscador de lo descargado y aviso si vuelves a bajar algo.
 - **Pistas con error**: las que fallan salen aparte, arriba de «Descargas», agrupadas por playlist o álbum y con el motivo. Se reintentan o se quitan una a una o todas juntas. Al reintentar se usan las cookies del navegador elegido en ese momento. Si el enlace ya no sirve (borrado, privado, bloqueado en tu país…), «Buscar otra versión» busca la canción en YouTube Music y la descarga con el mismo número y en la misma carpeta; también puedes pegar otro enlace.
@@ -128,6 +129,7 @@ src/                   Frontend React
   settings.ts          Preferencias que se recuerdan entre sesiones
   streaming.ts         Playlists de Spotify/Tidal: tipos y llamadas al backend
   library.ts           Biblioteca: tipos, agrupar por disco/carpeta y llamadas al backend
+  cleanup.ts           Limpiar: qué canciones están repetidas y qué resultado es la misma canción
   transfer.ts          Pasar al móvil: calidad, carpetas de destino y llamadas al backend
   useTransfer.ts       Hook de la copia al móvil: progreso, resultado y destino recordado
   player.ts            Cola de reproducción (aleatorio, repetir, reordenar), sin efectos
@@ -140,6 +142,7 @@ src-tauri/src/
   matcher.rs           Busca cada canción de Spotify/Tidal en YouTube Music y valora las candidatas
   transfer.rs          Copia o convierte (ffmpeg + lofty) playlists y discos a un USB o carpeta
   cover.rs             Pone la carátula original con ffmpeg, sin recodificar
+  tags.rs              Edita etiquetas y portada (lofty), busca las que faltan y manda archivos a la papelera
   updater.rs           Actualiza yt-dlp en la carpeta de datos de la app
   loudness.rs          Mide la sonoridad (EBU R128) para igualar el volumen, con caché
   library.rs           Lee la biblioteca (lofty), sirve portadas (cover://) y convierte lo que el WebView no reproduce
