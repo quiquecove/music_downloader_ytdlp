@@ -64,6 +64,7 @@ import {
 import {
   SavedPlaylist,
   addReview,
+  canAutoSync,
   follow,
   loadPlaylists,
   markSeen,
@@ -503,7 +504,7 @@ function App() {
     matchStreaming(result.groups, cookies);
   }
 
-  /** Lee un enlace, de Spotify/Tidal o de cualquier web de yt-dlp. */
+  /** Lee un enlace, de Spotify/Tidal/Qobuz o de cualquier web de yt-dlp. */
   async function readLink(key: string, link: string, cookies: string): Promise<PreviewGroup> {
     return isStreamingUrl(link)
       ? toStreamingGroup(key, await fetchStreaming(link, credentials))
@@ -589,7 +590,7 @@ function App() {
   // Al abrir la app se sincronizan las playlists que lo tengan activado.
   useEffect(() => {
     const t = setTimeout(() => {
-      const ids = latest.current.playlists.filter((p) => p.auto).map((p) => p.id);
+      const ids = latest.current.playlists.filter((p) => p.auto && canAutoSync(p)).map((p) => p.id);
       if (ids.length > 0) syncPlaylists(ids);
     }, 4000);
     return () => clearTimeout(t);
@@ -1010,7 +1011,7 @@ function App() {
           <h1>Music Downloader</h1>
           <p className="subtitle">
             Escribe el nombre de una canción, o pega o arrastra enlaces de canciones o playlists de YouTube, SoundCloud o cualquier web compatible con
-            yt-dlp. De Spotify y Tidal se copian las listas buscando cada canción en YouTube Music.
+            yt-dlp. De Spotify, Tidal y Qobuz se copian las listas buscando cada canción en YouTube Music.
           </p>
         </div>
         <div className="theme" role="group" aria-label="Tema">

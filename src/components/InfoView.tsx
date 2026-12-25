@@ -65,9 +65,9 @@ export function InfoView({ ytdlpVersion, credentials, onCredentials }: Props) {
         <h2>Webs compatibles</h2>
         <p>
           La app usa yt-dlp, así que acepta enlaces de más de mil webs, no solo YouTube. Puedes ver la lista completa en{" "}
-          {link(SUPPORTED_SITES, "webs compatibles con yt-dlp")}. Tidal, Spotify, Apple Music y Amazon Music no se
-          pueden descargar porque protegen el audio con DRM. Eso sí, de Spotify y Tidal se pueden copiar playlists y
-          álbumes: la app lee la lista y busca cada canción en YouTube Music (más abajo).
+          {link(SUPPORTED_SITES, "webs compatibles con yt-dlp")}. Tidal, Spotify, Qobuz, Apple Music y Amazon Music no se
+          pueden descargar porque protegen el audio con DRM. Eso sí, de Spotify, Tidal y Qobuz se pueden copiar playlists
+          y álbumes: la app lee la lista y busca cada canción en YouTube Music (más abajo).
         </p>
         <table className="info-table">
           <thead>
@@ -92,12 +92,12 @@ export function InfoView({ ytdlpVersion, credentials, onCredentials }: Props) {
       </article>
 
       <article className="card">
-        <h2>Playlists de Spotify y Tidal</h2>
+        <h2>Playlists de Spotify, Tidal y Qobuz</h2>
         <p>
-          Pega el enlace de una playlist, álbum o canción de Spotify o Tidal. La app lee títulos, artistas, álbum y
+          Pega el enlace de una playlist, álbum o canción de Spotify o Tidal, o de una playlist o álbum de Qobuz. La app lee títulos, artistas, álbum y
           carátula, busca cada canción en YouTube Music y te enseña qué ha encontrado antes de descargar. Las dudosas
           aparecen desmarcadas: pulsa «Cambiar» para elegir otra versión o pegar un enlace de YouTube. El audio sale de
-          YouTube (Opus ~130–160 kbps, o AAC 256 kbps con Premium), no de Spotify ni de Tidal; los metadatos y la
+          YouTube (Opus ~130–160 kbps, o AAC 256 kbps con Premium), no de Spotify, Tidal ni Qobuz; los metadatos y la
           carátula sí son los del original.
         </p>
         <ul>
@@ -112,6 +112,11 @@ export function InfoView({ ytdlpVersion, credentials, onCredentials }: Props) {
             <strong>Tidal</strong> necesita un client ID y secret gratuitos de{" "}
             {link(TIDAL_DASHBOARD, "developer.tidal.com")} (crea una app; no pide nada más). Lee playlists públicas y
             álbumes.
+          </li>
+          <li>
+            <strong>Qobuz</strong> no necesita claves ni cuenta: se abre su página en una ventana y la app copia las
+            canciones que salen. De las listas largas solo enseña 50 al principio: carga más en la propia página o
+            cierra la ventana para seguir con las que haya. Los álbumes, con el enlace de su página en www.qobuz.com.
           </li>
         </ul>
         <div className="credentials form-gap">

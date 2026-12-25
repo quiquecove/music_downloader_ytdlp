@@ -1,10 +1,11 @@
-//! Playlists, álbumes y canciones de Spotify y Tidal: solo se leen sus datos (títulos, artistas,
+//! Playlists, álbumes y canciones de Spotify, Tidal y Qobuz: solo se leen sus datos (títulos, artistas,
 //! álbum, carátula). El audio no sale de ahí: cada canción se busca en YouTube Music (ver `matcher.rs`).
 //!
 //! - Spotify: con un client ID/secret del usuario se usa la Web API. Sin claves, o si Spotify no da
 //!   acceso (las playlists editoriales no se pueden leer con apps nuevas), se lee la página pública
 //!   del reproductor incrustado, que trae título, artistas y duración de hasta 100 canciones.
 //! - Tidal: su API oficial (openapi.tidal.com) con un client ID/secret gratuito de developer.tidal.com.
+//! - Qobuz: la página pública, abierta en una ventana (ver `qobuz.rs`).
 
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ use serde_json::Value;
 pub enum Service {
     Spotify,
     Tidal,
+    Qobuz,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -44,7 +46,8 @@ pub struct Link {
 }
 
 /// Reconoce enlaces de Spotify (`open.spotify.com/intl-es/playlist/…`, `spotify:album:…`) y de
-/// Tidal (`tidal.com/browse/playlist/…`, `listen.tidal.com/album/…`).
+/// Tidal (`tidal.com/browse/playlist/…`, `listen.tidal.com/album/…`) y de Qobuz
+/// (`open.qobuz.com/playlist/…`, `www.qobuz.com/es-es/album/nombre/…`).
 pub fn parse_link(url: &str) -> Option<Link> {
     let url = url.trim();
     if let Some(rest) = url.strip_prefix("spotify:") {
@@ -65,11 +68,23 @@ pub fn parse_link(url: &str) -> Option<Link> {
         Service::Spotify
     } else if host == "tidal.com" || host.ends_with(".tidal.com") {
         Service::Tidal
+    } else if host == "qobuz.com" || host.ends_with(".qobuz.com") {
+        Service::Qobuz
     } else {
         return None;
     };
     let path = path.split(['?', '#']).next().unwrap_or_default();
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if service == Service::Qobuz {
+        // Entre el tipo y el id puede ir el nombre: /album/rumours-fleetwood-mac/0603497941032.
+        let at = segments.iter().position(|s| kind_from(s).is_some())?;
+        let id = segments[at + 1..].last()?;
+        return Some(Link {
+            service,
+            kind: kind_from(segments[at])?,
+            id: valid_id(id)?,
+        });
+    }
     segments.windows(2).find_map(|w| {
         Some(Link {
             service,
@@ -81,7 +96,7 @@ pub fn parse_link(url: &str) -> Option<Link> {
 
 fn kind_from(s: &str) -> Option<Kind> {
     match s {
-        "playlist" => Some(Kind::Playlist),
+        "playlist" | "playlists" => Some(Kind::Playlist),
         "album" => Some(Kind::Album),
         "track" => Some(Kind::Track),
         _ => None,
@@ -217,8 +232,9 @@ fn get_json(url: &str, headers: &[(&str, &str)]) -> Http<Value> {
         break read(resp).map_err(|e| match e.status {
             Some(429) => HttpError {
                 status: e.status,
-                message: "el servicio está limitando las peticiones; espera un minuto y vuelve a probar"
-                    .into(),
+                message:
+                    "el servicio está limitando las peticiones; espera un minuto y vuelve a probar"
+                        .into(),
             },
             _ => e,
         })?;
@@ -709,7 +725,7 @@ fn encode(text: &str) -> String {
 fn tidal(link: &Link, creds: &Credentials, country: &str) -> Result<List, String> {
     let (id, secret) = pair(&creds.tidal_id, &creds.tidal_secret).ok_or(
         "Para leer Tidal hace falta un client ID y secret (gratis en developer.tidal.com). \
-         Ponlos en Información › Playlists de Spotify y Tidal.",
+         Ponlos en Información › Playlists de Spotify, Tidal y Qobuz.",
     )?;
     let token = client_token("https://auth.tidal.com/v1/oauth2/token", &id, &secret)
         .map_err(|e| format!("Tidal no acepta el client ID/secret ({})", e.message))?;
@@ -842,17 +858,24 @@ fn tidal(link: &Link, creds: &Credentials, country: &str) -> Result<List, String
     })
 }
 
-/// Lee una playlist, álbum o canción de Spotify o Tidal. Bloquea: llamar desde un hilo aparte.
-pub fn fetch(url: &str, creds: &Credentials, country: &str) -> Result<List, String> {
-    let link = parse_link(url).ok_or("No es un enlace de Spotify o Tidal")?;
+/// Lee una playlist, álbum o canción de Spotify, Tidal o Qobuz. Bloquea: llamar desde un hilo aparte.
+pub fn fetch(
+    app: &tauri::AppHandle,
+    url: &str,
+    creds: &Credentials,
+    country: &str,
+) -> Result<List, String> {
+    let link = parse_link(url).ok_or("No es un enlace de Spotify, Tidal o Qobuz")?;
     match link.service {
         Service::Spotify => spotify(&link, creds),
         Service::Tidal => tidal(&link, creds, country),
+        Service::Qobuz => crate::qobuz::fetch(app, url, &link),
     }
 }
 
 #[tauri::command]
 pub async fn fetch_streaming(
+    app: tauri::AppHandle,
     url: String,
     credentials: Credentials,
     country: Option<String>,
@@ -861,7 +884,7 @@ pub async fn fetch_streaming(
         .filter(|c| c.len() == 2 && c.chars().all(|ch| ch.is_ascii_alphabetic()))
         .unwrap_or_else(|| "US".into())
         .to_uppercase();
-    tauri::async_runtime::spawn_blocking(move || fetch(&url, &credentials, &country))
+    tauri::async_runtime::spawn_blocking(move || fetch(&app, &url, &credentials, &country))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -891,6 +914,19 @@ mod tests {
         assert_eq!(t.id, "0d5165ae-81e3-4864-ab7c-6e0a7f7e3c8b");
         let a = parse_link("https://listen.tidal.com/album/77646169/track/77646170").unwrap();
         assert_eq!((a.kind, a.id.as_str()), (Kind::Album, "77646169"));
+        let q = parse_link("https://www.qobuz.com/ie-en/playlists/3384606").unwrap();
+        assert_eq!((q.service, q.kind), (Service::Qobuz, Kind::Playlist));
+        assert_eq!(q.id, "3384606");
+        let q =
+            parse_link("https://www.qobuz.com/us-en/album/rumours-fleetwood-mac/0603497941032?a=1")
+                .unwrap();
+        assert_eq!((q.kind, q.id.as_str()), (Kind::Album, "0603497941032"));
+        assert_eq!(
+            parse_link("https://open.qobuz.com/track/12").unwrap().kind,
+            Kind::Track
+        );
+        assert!(parse_link("https://www.qobuz.com/us-en/album").is_none());
+        assert!(parse_link("https://notqobuz.com/playlist/1").is_none());
         assert!(parse_link("https://www.youtube.com/playlist?list=x").is_none());
         assert!(parse_link("https://open.spotify.com/artist/x").is_none());
         assert!(parse_link("https://open.spotify.com/track/../x").is_none());

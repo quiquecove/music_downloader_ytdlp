@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { PlaylistEntry } from "./downloads";
 
-/** Una canción tal y como la da Spotify o Tidal (ver src-tauri/src/streaming.rs). */
+/** Una canción tal y como la da Spotify, Tidal o Qobuz (ver src-tauri/src/streaming.rs). */
 export interface StreamingTrack {
   title: string;
   artists: string[];
@@ -15,7 +15,7 @@ export interface StreamingTrack {
   cover: string | null;
 }
 
-export type Service = "spotify" | "tidal";
+export type Service = "spotify" | "tidal" | "qobuz";
 
 export interface StreamingList {
   service: Service;
@@ -36,10 +36,10 @@ export interface Credentials {
 
 export const EMPTY_CREDENTIALS: Credentials = { spotifyId: "", spotifySecret: "", tidalId: "", tidalSecret: "" };
 
-export const SERVICE_NAME: Record<Service, string> = { spotify: "Spotify", tidal: "Tidal" };
+export const SERVICE_NAME: Record<Service, string> = { spotify: "Spotify", tidal: "Tidal", qobuz: "Qobuz" };
 
 const STREAMING_RE =
-  /^(?:spotify:(?:playlist|album|track):|https?:\/\/(?:open\.spotify\.com|(?:[\w-]+\.)?tidal\.com)\/(?:[\w-]+\/)*(?:playlist|album|track)\/)/i;
+  /^(?:spotify:(?:playlist|album|track):|https?:\/\/(?:open\.spotify\.com|(?:[\w-]+\.)?(?:tidal|qobuz)\.com)\/(?:[\w-]+\/)*(?:playlists?|album|track)\/)/i;
 
 export const isStreamingUrl = (url: string) => STREAMING_RE.test(url.trim());
 
