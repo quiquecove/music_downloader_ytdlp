@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sendNotification } from "@tauri-apps/plugin-notification";
-import { Track, audioSrc, coverSrc, fallbackFile, readTracks, trackArtist } from "./library";
+import { Track, audioSrc, coverSrc, existingFiles, fallbackFile, readTracks, trackArtist } from "./library";
 import { PlayerSettings, gainFor, loadSettings, saveSettings, trackLoudness } from "./playerSettings";
 import {
   QueueState,
@@ -125,9 +125,9 @@ export function usePlayer() {
   useEffect(() => {
     const saved = queueRef.current.items;
     if (saved.length === 0) return;
-    readTracks([...new Set(saved.map((i) => i.track.path))])
+    existingFiles([...new Set(saved.map((i) => i.track.path))])
       .then((found) => {
-        const exists = new Set(found.map((t) => t.path));
+        const exists = new Set(found);
         setQueue((q) => q.items.filter((i) => !exists.has(i.track.path)).reduce((s, i) => remove(s, i.uid), q));
       })
       .catch(() => {})

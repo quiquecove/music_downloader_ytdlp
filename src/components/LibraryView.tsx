@@ -1,13 +1,15 @@
-import { MouseEvent, useEffect, useMemo, useState } from "react";
+import { MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Collection,
   Track,
   albums,
+  cachedLibrary,
   compareText,
   coverSrc,
   folders,
   formatTime,
   matches,
+  sameTracks,
   scanLibrary,
   totalDuration,
   trackArtist,
@@ -26,6 +28,11 @@ const MODES: { value: Mode; label: string }[] = [
 ];
 /** Canciones que se pintan de golpe en "Canciones" (el resto con "Mostrar más"). */
 const PAGE = 300;
+/** Al volver a la ventana se buscan canciones nuevas, pero no más a menudo que esto (ms). */
+const FOCUS_INTERVAL = 5000;
+
+/** Última lista leída: al volver a la pestaña se ve sin esperar. */
+let lastSeen: { dir: string; tracks: Track[] } | null = null;
 
 interface Props {
   dir: string;
@@ -38,7 +45,7 @@ interface Props {
 }
 
 export function LibraryView({ dir, version, player, transfer, onChooseFolder }: Props) {
-  const [tracks, setTracks] = useState<Track[] | null>(null);
+  const [tracks, setTracks] = useState<Track[] | null>(() => (lastSeen?.dir === dir ? lastSeen.tracks : null));
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<Mode>(() => (localStorage.getItem("libraryMode") as Mode) || "albums");
@@ -47,26 +54,63 @@ export function LibraryView({ dir, version, player, transfer, onChooseFolder }: 
   /** "Pasar al móvil" abierto, con la playlist o el disco que sale marcado (null = ninguno). */
   const [transferring, setTransferring] = useState<{ initial: string | null } | null>(null);
   const [limit, setLimit] = useState(PAGE);
-  const [reload, setReload] = useState(0);
+  /** Pide otra lectura; `force` abre todas las canciones, aunque no parezcan cambiadas. */
+  const [reload, setReload] = useState({ force: false });
+  const lastReload = useRef(reload);
+  const lastScan = useRef(0);
 
   useEffect(() => localStorage.setItem("libraryMode", mode), [mode]);
 
   useEffect(() => {
     if (!dir) return;
     let cancelled = false;
+    let scanned = false;
+    // `force` vale solo para la lectura que lo pidió, no para las siguientes (otra carpeta, descargas…).
+    const force = reload !== lastReload.current && reload.force;
+    lastReload.current = reload;
+    const show = (list: Track[], replace: boolean) => {
+      lastSeen = { dir, tracks: list };
+      setTracks((prev) => (!replace && prev && sameTracks(prev, list) ? prev : list));
+    };
     setLoading(true);
-    scanLibrary(dir)
+    if (lastSeen?.dir !== dir) {
+      // Primero lo guardado de la última vez; mientras, se busca lo que haya cambiado.
+      setTracks(null);
+      cachedLibrary(dir)
+        .then((list) => !cancelled && !scanned && list.length > 0 && show(list, false))
+        .catch(() => {});
+    }
+    scanLibrary(dir, force)
       .then((list) => {
         if (cancelled) return;
-        setTracks(list);
+        scanned = true;
+        show(list, force);
         setError(null);
       })
-      .catch((err) => !cancelled && setError(String(err)))
-      .finally(() => !cancelled && setLoading(false));
+      .catch((err) => {
+        if (cancelled) return;
+        scanned = true;
+        setError(String(err));
+      })
+      .finally(() => {
+        if (cancelled) return;
+        lastScan.current = Date.now();
+        setLoading(false);
+      });
     return () => {
       cancelled = true;
     };
   }, [dir, version, reload]);
+
+  // Canciones copiadas o borradas desde fuera de la app: se miran al volver a la ventana.
+  useEffect(() => {
+    const onFocus = () => {
+      if (loading || Date.now() - lastScan.current < FOCUS_INTERVAL) return;
+      setReload({ force: false });
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [loading]);
 
   const shown = useMemo(() => (tracks ?? []).filter((t) => matches(t, query.trim())), [tracks, query]);
   const groups = useMemo(() => (mode === "albums" ? albums(shown) : mode === "folders" ? folders(shown) : []), [shown, mode]);
@@ -116,9 +160,9 @@ export function LibraryView({ dir, version, player, transfer, onChooseFolder }: 
         <button
           type="button"
           className="secondary icon-text"
-          onClick={() => setReload((n) => n + 1)}
+          onClick={() => setReload({ force: true })}
           disabled={loading}
-          title="Volver a leer la carpeta"
+          title="Volver a leer todas las canciones (lo nuevo ya se busca solo)"
         >
           <Icon name="refresh" size={16} />
         </button>
