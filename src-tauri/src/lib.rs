@@ -3,11 +3,14 @@ mod cover;
 mod download;
 mod library;
 mod loudness;
+mod lyrics;
 mod matcher;
 mod musicbrainz;
+mod qobuz;
 mod resolve;
 mod search;
 mod streaming;
+mod tags;
 mod transfer;
 mod updater;
 
@@ -24,13 +27,17 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol("cover", library::cover_protocol)
         // El mini reproductor no tiene sentido sin la ventana principal (es la que suena):
-        // si se cierra la principal, se cierra también y la app termina.
+        // si se cierra la principal, se cierra también (y la de Qobuz) y la app termina.
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
                 if let Some(mini) = window.app_handle().get_webview_window("mini") {
                     let _ = mini.close();
+                }
+                if let Some(qobuz) = window.app_handle().get_webview_window(qobuz::WINDOW) {
+                    let _ = qobuz.close();
                 }
             }
         })
@@ -52,10 +59,17 @@ pub fn run() {
             transfer::transfer_start,
             transfer::transfer_cancel,
             transfer::transfer_open,
+            library::library_cached,
             library::library_scan,
             library::library_tracks,
+            library::library_existing,
             library::player_fallback,
             loudness::track_loudness,
+            lyrics::track_lyrics,
+            tags::cover_prepare,
+            tags::missing_covers,
+            tags::track_edit,
+            tags::track_trash,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

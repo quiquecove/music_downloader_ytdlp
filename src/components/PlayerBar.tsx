@@ -1,13 +1,17 @@
 import type { CSSProperties } from "react";
 import { coverSrc, formatTime, trackArtist } from "../library";
+import type { OwnPlaylists } from "../useOwnPlaylists";
 import type { Player } from "../usePlayer";
+import { FavoriteButton } from "./FavoriteButton";
 import { Icon } from "./Icon";
+import { SleepButton } from "./SleepButton";
 import { Thumb } from "./Thumb";
 
 const REPEAT_LABEL = { off: "Repetir: no", all: "Repetir: toda la cola", one: "Repetir: esta canción" };
 
 interface Props {
   player: Player;
+  own: OwnPlaylists;
   queueOpen: boolean;
   onToggleQueue: () => void;
   onFullScreen: () => void;
@@ -17,7 +21,7 @@ interface Props {
 }
 
 /** Barra fija abajo: canción actual, controles, progreso y volumen. */
-export function PlayerBar({ player: p, queueOpen, onToggleQueue, onFullScreen, miniOpen, onToggleMini, onSettings }: Props) {
+export function PlayerBar({ player: p, own, queueOpen, onToggleQueue, onFullScreen, miniOpen, onToggleMini, onSettings }: Props) {
   const t = p.current;
   if (!t) return null;
   const max = p.duration || t.duration || 0;
@@ -27,7 +31,7 @@ export function PlayerBar({ player: p, queueOpen, onToggleQueue, onFullScreen, m
     <div className="player-bar" role="region" aria-label="Reproductor">
       <div className="player-now">
         <button type="button" className="cover-btn" title="Pantalla completa" onClick={onFullScreen}>
-          <Thumb key={t.path} src={coverSrc(t.path)} size={48} />
+          <Thumb key={t.path} src={coverSrc(t)} size={48} />
         </button>
         <div className="player-text">
           <strong title={t.title}>{t.title}</strong>
@@ -35,6 +39,7 @@ export function PlayerBar({ player: p, queueOpen, onToggleQueue, onFullScreen, m
             {status ?? [trackArtist(t), t.album].filter(Boolean).join(" · ")}
           </span>
         </div>
+        <FavoriteButton track={t} own={own} size={18} />
       </div>
 
       <div className="player-center">
@@ -110,6 +115,7 @@ export function PlayerBar({ player: p, queueOpen, onToggleQueue, onFullScreen, m
           onChange={(e) => p.setVolume(Number(e.currentTarget.value))}
           style={{ "--fill": `${(p.muted ? 0 : p.volume) * 100}%` } as CSSProperties}
         />
+        <SleepButton player={p} />
         <button
           type="button"
           className={`icon-btn ${queueOpen ? "on" : ""}`}

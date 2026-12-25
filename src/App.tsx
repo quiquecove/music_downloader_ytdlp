@@ -29,6 +29,7 @@ import {
   updateYtdlp,
   ytdlpVersion,
 } from "./downloads";
+import { useOwnPlaylists } from "./useOwnPlaylists";
 import { useTransfer } from "./useTransfer";
 import { describeSummary } from "./transfer";
 import { checkAppUpdate, installAppUpdate } from "./appUpdate";
@@ -63,6 +64,7 @@ import {
 import {
   SavedPlaylist,
   addReview,
+  canAutoSync,
   follow,
   loadPlaylists,
   markSeen,
@@ -79,6 +81,7 @@ import { PreviewCard } from "./components/PreviewCard";
 import { QueueList } from "./components/QueueList";
 import { SearchCard } from "./components/SearchCard";
 import { LibraryView } from "./components/LibraryView";
+import { PlaylistPicker } from "./components/PlaylistPicker";
 import { PlaylistsView } from "./components/PlaylistsView";
 import { PlayQueue } from "./components/PlayQueue";
 import { PlayerBar } from "./components/PlayerBar";
@@ -88,6 +91,7 @@ import { findVideo } from "./findSong";
 import { addUnresolved, unresolvedItems, unresolvedReason } from "./unresolved";
 import { useAlternatives } from "./useAlternatives";
 import { usePlayer } from "./usePlayer";
+import { useShortcuts } from "./useShortcuts";
 import { scanLibrary } from "./library";
 import { useMiniPlayer } from "./miniPlayer";
 import "./App.css";
@@ -174,7 +178,9 @@ function App() {
   const libraryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const { alternatives, search: searchAlternatives, seed, choose, forget } = useAlternatives(cookies);
   const player = usePlayer();
+  const own = useOwnPlaylists();
   const mini = useMiniPlayer(player);
+  const shortcuts = useShortcuts(player);
   const [playbackSettings, setPlaybackSettings] = useState(false);
   const [fullPlayer, setFullPlayer] = useState(false);
   const closeFullPlayer = useCallback(() => setFullPlayer(false), []);
@@ -498,7 +504,7 @@ function App() {
     matchStreaming(result.groups, cookies);
   }
 
-  /** Lee un enlace, de Spotify/Tidal o de cualquier web de yt-dlp. */
+  /** Lee un enlace, de Spotify/Tidal/Qobuz o de cualquier web de yt-dlp. */
   async function readLink(key: string, link: string, cookies: string): Promise<PreviewGroup> {
     return isStreamingUrl(link)
       ? toStreamingGroup(key, await fetchStreaming(link, credentials))
@@ -584,7 +590,7 @@ function App() {
   // Al abrir la app se sincronizan las playlists que lo tengan activado.
   useEffect(() => {
     const t = setTimeout(() => {
-      const ids = latest.current.playlists.filter((p) => p.auto).map((p) => p.id);
+      const ids = latest.current.playlists.filter((p) => p.auto && canAutoSync(p)).map((p) => p.id);
       if (ids.length > 0) syncPlaylists(ids);
     }, 4000);
     return () => clearTimeout(t);
@@ -1005,7 +1011,7 @@ function App() {
           <h1>Music Downloader</h1>
           <p className="subtitle">
             Escribe el nombre de una canción, o pega o arrastra enlaces de canciones o playlists de YouTube, SoundCloud o cualquier web compatible con
-            yt-dlp. De Spotify y Tidal se copian las listas buscando cada canción en YouTube Music.
+            yt-dlp. De Spotify, Tidal y Qobuz se copian las listas buscando cada canción en YouTube Music.
           </p>
         </div>
         <div className="theme" role="group" aria-label="Tema">
@@ -1211,6 +1217,7 @@ function App() {
               dir={libraryDir || outputDir}
               version={libraryVersion}
               player={player}
+              own={own}
               transfer={transfer}
               onChooseFolder={chooseLibraryFolder}
             />
@@ -1219,6 +1226,7 @@ function App() {
           {view === "playing" && (
             <PlayQueue
               player={player}
+              shortcuts={shortcuts}
               showSettings={playbackSettings}
               onToggleSettings={() => setPlaybackSettings((v) => !v)}
             />
@@ -1331,6 +1339,7 @@ function App() {
 
       <PlayerBar
         player={player}
+        own={own}
         queueOpen={view === "playing"}
         onToggleQueue={() => setView(view === "playing" ? lastView : "playing")}
         onFullScreen={() => setFullPlayer(true)}
@@ -1341,7 +1350,8 @@ function App() {
           setView("playing");
         }}
       />
-      {fullPlayer && <FullPlayer player={player} onClose={closeFullPlayer} />}
+      {fullPlayer && <FullPlayer player={player} own={own} onClose={closeFullPlayer} />}
+      {own.picking && <PlaylistPicker tracks={own.picking} own={own} />}
     </div>
   );
 }

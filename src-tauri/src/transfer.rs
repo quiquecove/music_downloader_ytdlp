@@ -8,8 +8,12 @@
 //!
 //! En el destino se deja `.music-downloader.json` con lo que ha copiado la app: así la siguiente
 //! vez solo se pasa lo nuevo, y un archivo que no puso la app no se toca nunca.
+//!
+//! Las playlists propias juntan canciones de varias carpetas: cada una va en la suya, sin
+//! duplicarla, y la lista queda en la raíz del destino. Es también donde las buscan reproductores
+//! como el HiFi Walker H2, que no leen las que están junto a las canciones.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -78,15 +82,23 @@ pub struct Song {
     pub duration: Option<f64>,
     /// kbps.
     pub bitrate: Option<u32>,
+    /// Carpeta de esta canción, si no va en la del grupo (playlists propias).
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 /// Una playlist o un disco: va en su carpeta.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Group {
+    /// Identifica al grupo aunque cambie de nombre.
+    pub id: String,
     /// Carpeta dentro del destino, con "/" si lleva subcarpetas.
     pub folder: String,
-    /// Dejar también una lista .m3u8 con el orden de las canciones.
+    /// Dejar una lista .m3u8 junto a las canciones, con su orden.
     pub playlist: bool,
+    /// Dejar una lista .m3u8 en la raíz del destino.
+    pub root_list: bool,
     pub songs: Vec<Song>,
 }
 
@@ -149,6 +161,9 @@ struct Entry {
     quality: String,
     source_size: u64,
     source_modified: u64,
+    /// Nombre del original (las copias hechas con versiones anteriores no lo llevan).
+    #[serde(default)]
+    source: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -156,8 +171,10 @@ struct Entry {
 struct Manifest {
     /// Por "carpeta/nombre" sin extensión.
     songs: BTreeMap<String, Entry>,
-    /// Listas .m3u8 escritas por la app.
+    /// Listas .m3u8 escritas por la app junto a las canciones.
     playlists: BTreeSet<String>,
+    /// Listas de la raíz: nombre sin extensión → id de su grupo.
+    root_lists: BTreeMap<String, String>,
 }
 
 impl Manifest {
@@ -184,6 +201,8 @@ enum Status {
     Pending,
     /// Ya está como se pide, o hay un archivo con ese nombre que no puso la app.
     Present,
+    /// Otro grupo de esta misma copia ya se encarga de ella.
+    Repeated,
 }
 
 #[derive(Debug, Clone)]
@@ -228,15 +247,23 @@ fn file_size(path: &Path) -> Option<u64> {
         .map(|m| m.len())
 }
 
+/// Dónde está una canción que ya pasó la app.
+fn entry_path(dest: &Path, key: &str, entry: &Entry) -> PathBuf {
+    let mut path: PathBuf = dest.join(key.split('/').collect::<PathBuf>());
+    path.set_file_name(&entry.file);
+    path
+}
+
 /// Decide qué se copia, qué se convierte y qué ya está. Un trabajo por canción, por grupos.
 fn plan(dest: &Path, groups: &[Group], quality: Quality, manifest: &Manifest) -> Vec<Vec<Job>> {
     // Los USB suelen ir en FAT/exFAT, que no distingue mayúsculas.
     let mut taken: HashSet<String> = HashSet::new();
+    // Las playlists propias pueden compartir canciones.
+    let mut placed: HashMap<PathBuf, Job> = HashMap::new();
     groups
         .iter()
         .map(|g| {
-            let parts = folder_parts(&g.folder);
-            let dir: PathBuf = parts.iter().collect();
+            let group_parts = folder_parts(&g.folder);
             g.songs
                 .iter()
                 .filter_map(|song| {
@@ -245,19 +272,59 @@ fn plan(dest: &Path, groups: &[Group], quality: Quality, manifest: &Manifest) ->
                         return None;
                     }
                     let ext = source.extension()?.to_string_lossy().to_lowercase();
-                    let base = sanitize_folder(&source.file_stem()?.to_string_lossy());
-                    let mut stem = base.clone();
-                    let mut n = 2;
-                    let key = loop {
-                        let key = [parts.as_slice(), &[stem.clone()]].concat().join("/");
-                        if taken.insert(key.to_lowercase()) {
-                            break key;
-                        }
-                        stem = format!("{base} ({n})");
-                        n += 1;
-                    };
-
+                    if let Some(job) = placed.get(&source).filter(|_| song.folder.is_some()) {
+                        return Some(Job {
+                            status: Status::Repeated,
+                            ..job.clone()
+                        });
+                    }
                     let action = decide(&ext, song.bitrate, quality);
+                    let meta = std::fs::metadata(&source).ok();
+                    let source_size = meta.as_ref().map_or(0, |m| m.len());
+                    let source_modified = meta.as_ref().map_or(0, modified_ms);
+                    let source_name = source.file_name()?.to_string_lossy().into_owned();
+                    let base = sanitize_folder(&source.file_stem()?.to_string_lossy());
+                    let wanted = song.folder.as_deref().map(folder_parts);
+                    let mut parts = wanted.as_ref().unwrap_or(&group_parts).clone();
+
+                    // Si ya se pasó dentro de otra carpeta (p. ej. con su disco), vale esa copia.
+                    let elsewhere = wanted.as_ref().and_then(|_| {
+                        manifest.songs.iter().find(|(key, e)| {
+                            e.source_size == source_size
+                                && e.source_modified == source_modified
+                                && e.source.as_ref() == Some(&source_name)
+                                && e.quality == action.label()
+                                && !taken.contains(&key.to_lowercase())
+                                && file_size(&entry_path(dest, key, e)) == Some(e.size)
+                        })
+                    });
+                    let mut stem = base.clone();
+                    let key = if let Some((key, _)) = elsewhere {
+                        parts = key.split('/').map(String::from).collect();
+                        stem = parts.pop()?;
+                        taken.insert(key.to_lowercase());
+                        key.clone()
+                    } else {
+                        let mut n = 2;
+                        loop {
+                            let key = [parts.as_slice(), &[stem.clone()]].concat().join("/");
+                            // "Uno.flac" y "Uno.mp3" son dos canciones, aunque hoy solo se pase una.
+                            let other = manifest
+                                .songs
+                                .get(&key)
+                                .and_then(|e| e.source.as_ref())
+                                .is_some_and(|s| {
+                                    *s != source_name && source.with_file_name(s).is_file()
+                                });
+                            if !other && taken.insert(key.to_lowercase()) {
+                                break key;
+                            }
+                            stem = format!("{base} ({n})");
+                            n += 1;
+                        }
+                    };
+                    let dir: PathBuf = parts.iter().collect();
+
                     let file = match action {
                         Action::Copy => format!("{stem}.{ext}"),
                         Action::Convert(s) => match s.codec {
@@ -265,9 +332,6 @@ fn plan(dest: &Path, groups: &[Group], quality: Quality, manifest: &Manifest) ->
                             Codec::Mp3 => format!("{stem}.mp3"),
                         },
                     };
-                    let meta = std::fs::metadata(&source).ok();
-                    let source_size = meta.as_ref().map_or(0, |m| m.len());
-                    let source_modified = meta.as_ref().map_or(0, modified_ms);
                     let bytes = match (action, song.duration) {
                         (Action::Convert(s), Some(d)) => {
                             (d * f64::from(s.kbps) * 125.0) as u64 + COVER_BYTES
@@ -289,13 +353,13 @@ fn plan(dest: &Path, groups: &[Group], quality: Quality, manifest: &Manifest) ->
                             && e.source_modified == source_modified
                     });
                     let foreign = !same_file && folder.join(&file).exists();
-                    Some(Job {
-                        source,
+                    let job = Job {
+                        source: source.clone(),
                         title: match &song.artist {
                             Some(a) => format!("{a} - {}", song.title),
                             None => song.title.clone(),
                         },
-                        dir: dir.clone(),
+                        dir,
                         key,
                         status: if up_to_date || foreign {
                             Status::Present
@@ -309,7 +373,9 @@ fn plan(dest: &Path, groups: &[Group], quality: Quality, manifest: &Manifest) ->
                         source_size,
                         source_modified,
                         bytes,
-                    })
+                    };
+                    placed.insert(source, job.clone());
+                    Some(job)
                 })
                 .collect()
         })
@@ -367,7 +433,7 @@ fn copy_file(dest: &Path, from: &Path, to: &Path, cancel: &AtomicBool) -> Result
     Ok(total)
 }
 
-fn ffmpeg_command(ffmpeg: &Path) -> Command {
+pub fn ffmpeg_command(ffmpeg: &Path) -> Command {
     let mut cmd = Command::new(ffmpeg);
     cmd.stdin(Stdio::null());
     #[cfg(windows)]
@@ -520,6 +586,8 @@ pub struct Summary {
     converted: usize,
     /// Ya estaban.
     present: usize,
+    /// Listas .m3u8 escritas o actualizadas.
+    lists: usize,
     failed: Vec<Failed>,
     cancelled: bool,
     /// Por qué se ha parado antes de acabar.
@@ -583,6 +651,10 @@ fn run_job(cx: &Context, job: &Job, id: usize, manifest: &Mutex<Manifest>) -> Re
                 quality: job.action.label(),
                 source_size: job.source_size,
                 source_modified: job.source_modified,
+                source: job
+                    .source
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned()),
             },
         );
         Ok(())
@@ -593,46 +665,165 @@ fn run_job(cx: &Context, job: &Job, id: usize, manifest: &Mutex<Manifest>) -> Re
     result
 }
 
-/// Lista .m3u8 junto a las canciones, para que el reproductor del móvil respete el orden.
-fn write_playlist(
+/// Una lista .m3u8 que hay que dejar en el destino.
+#[derive(Debug)]
+struct List {
+    kind: ListKind,
+    path: PathBuf,
+    text: String,
+}
+
+#[derive(Debug)]
+enum ListKind {
+    /// Junto a las canciones, con su clave en el manifiesto.
+    Folder(String),
+    /// En la raíz: nombre, id del grupo y nombre anterior si ha cambiado.
+    Root {
+        name: String,
+        id: String,
+        old: Option<String>,
+    },
+}
+
+/// Texto de una lista. Con `simple`, solo las rutas y con "\\", como las hace foobar2000 (lo que
+/// recomienda el fabricante del HiFi Walker H2): hay reproductores que se lían con lo demás.
+fn list_text(jobs: &[&Job], from_root: bool, simple: bool) -> String {
+    let mut text = String::from(if simple { "" } else { "#EXTM3U\n" });
+    for job in jobs {
+        let mut parts: Vec<String> = Vec::new();
+        if from_root {
+            parts.extend(job.dir.iter().map(|p| p.to_string_lossy().into_owned()));
+        }
+        parts.push(job.file.clone());
+        if simple {
+            text.push_str(&format!("{}\r\n", parts.join("\\")));
+        } else {
+            let seconds = job.duration.map_or(-1, |d| d.round() as i64);
+            let title = job.title.replace(['\n', '\r'], " ");
+            text.push_str(&format!("#EXTINF:{seconds},{title}\n{}\n", parts.join("/")));
+        }
+    }
+    text
+}
+
+/// Nombre de la lista de un grupo en la raíz. No pisa la de otro grupo ni un archivo del usuario.
+fn root_list_name(
     dest: &Path,
-    group: &Group,
-    jobs: &[Job],
-    manifest: &mut Manifest,
-) -> io::Result<()> {
-    let parts = folder_parts(&group.folder);
-    let Some(name) = parts.last() else {
-        return Ok(());
-    };
-    let key = format!("{}/{name}.m3u8", parts.join("/"));
-    let dir = dest.join(parts.iter().collect::<PathBuf>());
-    let path = dir.join(format!("{name}.m3u8"));
-    if path.exists() && !manifest.playlists.contains(&key) {
-        return Ok(());
+    wanted: &str,
+    id: &str,
+    manifest: &Manifest,
+    used: &HashSet<String>,
+) -> String {
+    let mut name = wanted.to_string();
+    let mut n = 2;
+    loop {
+        // Los USB no distinguen mayúsculas.
+        let owner = manifest
+            .root_lists
+            .iter()
+            .find(|(k, _)| k.to_lowercase() == name.to_lowercase())
+            .map(|(_, id)| id.as_str());
+        let free = match owner {
+            Some(owner) => owner == id,
+            None => !dest.join(format!("{name}.m3u8")).exists(),
+        };
+        if free && !used.contains(&name.to_lowercase()) {
+            return name;
+        }
+        name = format!("{wanted} ({n})");
+        n += 1;
     }
-    let mut text = String::from("#EXTM3U\n");
-    let mut any = false;
-    for job in jobs.iter().filter(|j| dir.join(&j.file).is_file()) {
-        let seconds = job.duration.map_or(-1, |d| d.round() as i64);
-        let title = job.title.replace(['\n', '\r'], " ");
-        text.push_str(&format!("#EXTINF:{seconds},{title}\n{}\n", job.file));
-        any = true;
+}
+
+/// Listas de cada grupo que faltan o han cambiado. `there` dice qué canciones cuentan.
+fn changed_lists(
+    dest: &Path,
+    groups: &[Group],
+    planned: &[Vec<Job>],
+    manifest: &Manifest,
+    simple: bool,
+    there: impl Fn(&Job) -> bool,
+) -> Vec<List> {
+    let mut lists = Vec::new();
+    let mut used = HashSet::new();
+    for (group, jobs) in groups.iter().zip(planned) {
+        let jobs: Vec<&Job> = jobs.iter().filter(|j| there(j)).collect();
+        let parts = folder_parts(&group.folder);
+        let Some(name) = parts.last().filter(|_| !jobs.is_empty()) else {
+            continue;
+        };
+        if group.playlist {
+            let key = format!("{}/{name}.m3u8", parts.join("/"));
+            let path = dest
+                .join(parts.iter().collect::<PathBuf>())
+                .join(format!("{name}.m3u8"));
+            if manifest.playlists.contains(&key) || !path.exists() {
+                lists.push(List {
+                    kind: ListKind::Folder(key),
+                    path,
+                    text: list_text(&jobs, false, false),
+                });
+            }
+        }
+        if group.root_list {
+            let name = root_list_name(dest, &parts.join(" - "), &group.id, manifest, &used);
+            used.insert(name.to_lowercase());
+            let old = manifest
+                .root_lists
+                .iter()
+                .find(|(k, id)| **id == group.id && **k != name)
+                .map(|(k, _)| k.clone());
+            lists.push(List {
+                path: dest.join(format!("{name}.m3u8")),
+                text: list_text(&jobs, true, simple),
+                kind: ListKind::Root {
+                    name,
+                    id: group.id.clone(),
+                    old,
+                },
+            });
+        }
     }
-    if any && std::fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
-        let mut f = File::create(&path)?;
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
+    lists.retain(|l| {
+        matches!(l.kind, ListKind::Root { old: Some(_), .. })
+            || std::fs::read(&l.path).ok().as_deref() != Some(l.text.as_bytes())
+    });
+    lists
+}
+
+fn write_list(dest: &Path, list: List, manifest: &mut Manifest) -> io::Result<()> {
+    if let ListKind::Root { old: Some(old), .. } = &list.kind {
+        // Primero se quita la anterior: si solo cambian las mayúsculas, en un USB es el mismo archivo.
+        let _ = std::fs::remove_file(dest.join(format!("{old}.m3u8")));
+        manifest.root_lists.remove(old);
     }
-    if any {
-        manifest.playlists.insert(key);
+    let mut f = File::create(&list.path)?;
+    f.write_all(list.text.as_bytes())?;
+    f.sync_all()?;
+    match list.kind {
+        ListKind::Folder(key) => {
+            manifest.playlists.insert(key);
+        }
+        ListKind::Root { name, id, .. } => {
+            manifest.root_lists.insert(name, id);
+        }
     }
     Ok(())
+}
+
+fn count(planned: &[Vec<Job>], status: Status) -> usize {
+    planned
+        .iter()
+        .flatten()
+        .filter(|j| j.status == status)
+        .count()
 }
 
 fn run(
     cx: &Context,
     groups: &[Group],
     quality: Quality,
+    simple_lists: bool,
     on_progress: &(dyn Fn(Progress) + Sync),
 ) -> Summary {
     let manifest = Manifest::load(cx.dest);
@@ -644,7 +835,7 @@ fn run(
         .collect();
     let total = pending.len();
     let summary = Mutex::new(Summary {
-        present: planned.iter().flatten().count() - total,
+        present: count(&planned, Status::Present),
         ..Default::default()
     });
     let manifest = Mutex::new(manifest);
@@ -704,8 +895,13 @@ fn run(
     summary.cancelled = cx.cancel.load(Ordering::Relaxed) && done.load(Ordering::Relaxed) < total;
     if cx.dest.is_dir() {
         let mut result = Ok(());
-        for (group, jobs) in groups.iter().zip(&planned).filter(|(g, _)| g.playlist) {
-            result = result.and(write_playlist(cx.dest, group, jobs, &mut manifest));
+        let lists = changed_lists(cx.dest, groups, &planned, &manifest, simple_lists, |j| {
+            cx.dest.join(&j.dir).join(&j.file).is_file()
+        });
+        for list in lists {
+            let written = write_list(cx.dest, list, &mut manifest);
+            summary.lists += usize::from(written.is_ok());
+            result = result.and(written);
         }
         // Primero el manifiesto: sin él, la próxima vez no se sabría qué ha puesto la app.
         if let Err(e) = manifest.save(cx.dest).and(result) {
@@ -739,6 +935,8 @@ pub struct Plan {
     /// De esas, las que se convertirán.
     converted: usize,
     present: usize,
+    /// Listas .m3u8 que faltan o han cambiado.
+    lists: usize,
     /// Lo que ocuparán (aproximado si se convierten).
     bytes: u64,
     /// Espacio libre en el destino, si se sabe.
@@ -752,21 +950,25 @@ pub async fn transfer_plan(
     library: String,
     groups: Vec<Group>,
     quality: Quality,
+    simple_lists: bool,
 ) -> Result<Plan, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dest = check_dest(&dest, &library)?;
-        let jobs: Vec<Job> = plan(&dest, &groups, quality, &Manifest::load(&dest))
-            .into_iter()
-            .flatten()
-            .collect();
-        let pending: Vec<&Job> = jobs
+        let manifest = Manifest::load(&dest);
+        let planned = plan(&dest, &groups, quality, &manifest);
+        let lists = changed_lists(&dest, &groups, &planned, &manifest, simple_lists, |j| {
+            j.source_size > 0
+        });
+        let pending: Vec<&Job> = planned
             .iter()
+            .flatten()
             .filter(|j| j.status == Status::Pending)
             .collect();
         Ok(Plan {
             pending: pending.len(),
             converted: pending.iter().filter(|j| j.action != Action::Copy).count(),
-            present: jobs.len() - pending.len(),
+            present: count(&planned, Status::Present),
+            lists: lists.len(),
             bytes: pending.iter().map(|j| j.bytes).sum(),
             free: fs4::available_space(&dest).ok(),
         })
@@ -787,6 +989,7 @@ pub async fn transfer_start(
     library: String,
     groups: Vec<Group>,
     quality: Quality,
+    simple_lists: bool,
     on_progress: Channel<Progress>,
 ) -> Result<Summary, String> {
     let cancel = Arc::new(AtomicBool::new(false));
@@ -811,7 +1014,7 @@ pub async fn transfer_start(
             tmp: &tmp,
             cancel: &cancel,
         };
-        let summary = run(&cx, &groups, quality, &|p| {
+        let summary = run(&cx, &groups, quality, simple_lists, &|p| {
             let _ = on_progress.send(p);
         });
         let _ = std::fs::remove_dir_all(&tmp);
@@ -930,6 +1133,7 @@ mod tests {
                 artist: Some("Artista".into()),
                 duration: Some(3.0),
                 bitrate: Some(bitrate),
+                folder: None,
             }
         }
         fn write(&self, name: &str, data: &str) -> Song {
@@ -937,11 +1141,30 @@ mod tests {
             self.song(name, 900)
         }
         fn run(&self, songs: &[Song], quality: Quality, cancel: bool) -> Summary {
-            let groups = [Group {
+            let group = Group {
+                id: "f:Verano".into(),
                 folder: "Verano".into(),
                 playlist: true,
+                root_list: false,
                 songs: songs.to_vec(),
-            }];
+            };
+            self.run_groups(&[group], quality, cancel)
+        }
+        /// Una playlist propia con canciones de la carpeta "Verano".
+        fn own(&self, id: &str, name: &str, songs: &[Song]) -> Group {
+            let songs = songs.iter().map(|s| Song {
+                folder: Some("Verano".into()),
+                ..s.clone()
+            });
+            Group {
+                id: id.into(),
+                folder: name.into(),
+                playlist: false,
+                root_list: true,
+                songs: songs.collect(),
+            }
+        }
+        fn run_groups(&self, groups: &[Group], quality: Quality, cancel: bool) -> Summary {
             run(
                 &Context {
                     dest: &self.path("usb"),
@@ -949,8 +1172,9 @@ mod tests {
                     tmp: &self.path("tmp"),
                     cancel: &AtomicBool::new(cancel),
                 },
-                &groups,
+                groups,
                 quality,
+                true,
                 &|_| {},
             )
         }
@@ -1029,6 +1253,77 @@ mod tests {
         let b = t.write("Uno.mp3", "b");
         assert_eq!(t.run(&[a, b], ORIGINAL, false).copied, 2);
         assert_eq!(t.usb(), ["Uno (2).mp3", "Uno.flac", "Verano.m3u8"]);
+    }
+
+    #[test]
+    fn own_playlists_share_songs_and_go_to_the_root() {
+        let t = Temp::new("own");
+        let root = |name: &str| std::fs::read_to_string(t.path("usb").join(name));
+        let (a, b) = (t.write("Uno.flac", "a"), t.write("Dos.flac", "bb"));
+        let fav = t.own("fav", "Favoritas", &[b.clone(), a.clone()]);
+        let car = t.own("1", "Coche", std::slice::from_ref(&a));
+        let s = t.run_groups(&[fav.clone(), car], ORIGINAL, false);
+        assert_eq!((s.copied, s.present, s.lists), (2, 0, 2));
+        assert_eq!(t.usb(), ["Dos.flac", "Uno.flac"]);
+        assert_eq!(
+            root("Favoritas.m3u8").unwrap(),
+            "Verano\\Dos.flac\r\nVerano\\Uno.flac\r\n"
+        );
+        assert_eq!(root("Coche.m3u8").unwrap(), "Verano\\Uno.flac\r\n");
+
+        // Sin cambios no se escribe nada; si cambia el orden, solo la lista.
+        let s = t.run_groups(std::slice::from_ref(&fav), ORIGINAL, false);
+        assert_eq!((s.copied, s.present, s.lists), (0, 2, 0));
+        let fav = t.own("fav", "Favoritas", &[a.clone(), b]);
+        let s = t.run_groups(&[fav], ORIGINAL, false);
+        assert_eq!((s.copied, s.lists), (0, 1));
+        assert!(root("Favoritas.m3u8").unwrap().starts_with("Verano\\Uno"));
+
+        // Al cambiarle el nombre no queda la vieja, y no se pisa la de otra ni la del usuario.
+        std::fs::write(t.path("usb/Mías.m3u8"), "del usuario").unwrap();
+        let songs = std::slice::from_ref(&a);
+        t.run_groups(&[t.own("1", "Mías", songs)], ORIGINAL, false);
+        t.run_groups(&[t.own("2", "Favoritas", songs)], ORIGINAL, false);
+        assert!(root("Coche.m3u8").is_err());
+        assert_eq!(root("Mías.m3u8").unwrap(), "del usuario");
+        assert_eq!(root("Mías (2).m3u8").unwrap(), "Verano\\Uno.flac\r\n");
+        assert!(root("Favoritas.m3u8").unwrap().contains("Dos"));
+        assert!(!root("Favoritas (2).m3u8").unwrap().contains("Dos"));
+    }
+
+    #[test]
+    fn own_playlists_use_the_copy_passed_with_the_album() {
+        let t = Temp::new("album");
+        let a = t.write("Uno.flac", "a");
+        let album = Group {
+            id: "a:x".into(),
+            folder: "Artista - Disco".into(),
+            playlist: true,
+            root_list: false,
+            songs: vec![a.clone()],
+        };
+        t.run_groups(&[album], ORIGINAL, false);
+        let s = t.run_groups(&[t.own("fav", "Favoritas", &[a])], ORIGINAL, false);
+        assert_eq!((s.copied, s.present), (0, 1));
+        assert!(t.usb().is_empty());
+        assert_eq!(
+            std::fs::read_to_string(t.path("usb/Favoritas.m3u8")).unwrap(),
+            "Artista - Disco\\Uno.flac\r\n"
+        );
+    }
+
+    #[test]
+    fn part_of_a_folder_does_not_replace_a_song_with_the_same_name() {
+        let t = Temp::new("partial");
+        let (a, b) = (t.write("Uno.flac", "a"), t.write("Uno.mp3", "b"));
+        t.run(&[a, b.clone()], ORIGINAL, false);
+        let s = t.run_groups(&[t.own("fav", "Favoritas", &[b])], ORIGINAL, false);
+        assert_eq!((s.copied, s.present), (0, 1));
+        assert_eq!(t.read("Uno.flac"), "a");
+        assert_eq!(
+            std::fs::read_to_string(t.path("usb/Favoritas.m3u8")).unwrap(),
+            "Verano\\Uno (2).mp3\r\n"
+        );
     }
 
     #[test]

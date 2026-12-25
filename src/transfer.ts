@@ -11,6 +11,8 @@ export interface TransferSettings {
   kbps: Bitrate;
   /** Con calidad original, pasar a MP3 lo que esté en Opus. */
   convertOpus: boolean;
+  /** Listas para reproductores MP3: también las de las carpetas en la raíz, y solo con las rutas. */
+  playerLists: boolean;
 }
 
 export const CODECS: { value: Codec; label: string }[] = [
@@ -27,7 +29,7 @@ export const BITRATES: { value: Bitrate; label: string }[] = [
 const KEY = "transfer";
 
 export function loadTransferSettings(): TransferSettings {
-  const fallback: TransferSettings = { dest: "", codec: "original", kbps: 192, convertOpus: true };
+  const fallback: TransferSettings = { dest: "", codec: "original", kbps: 192, convertOpus: true, playerLists: true };
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}");
     return {
@@ -35,6 +37,7 @@ export function loadTransferSettings(): TransferSettings {
       codec: CODECS.some((c) => c.value === raw.codec) ? raw.codec : fallback.codec,
       kbps: BITRATES.some((b) => b.value === raw.kbps) ? raw.kbps : fallback.kbps,
       convertOpus: typeof raw.convertOpus === "boolean" ? raw.convertOpus : fallback.convertOpus,
+      playerLists: typeof raw.playerLists === "boolean" ? raw.playerLists : fallback.playerLists,
     };
   } catch {
     return fallback;
@@ -48,6 +51,8 @@ export interface TransferPlan {
   pending: number;
   converted: number;
   present: number;
+  /** Listas .m3u8 que faltan o han cambiado. */
+  lists: number;
   bytes: number;
   free: number | null;
 }
@@ -62,14 +67,19 @@ export interface TransferSummary {
   copied: number;
   converted: number;
   present: number;
+  lists: number;
   failed: { title: string; message: string }[];
   cancelled: boolean;
   stopped: string | null;
 }
 
-/** Carpeta de cada playlist o disco en el destino. */
+const LOOSE = "Canciones sueltas";
+const isOwn = (c: Collection) => c.key.startsWith("p:");
+
+/** Carpeta de cada playlist o disco en el destino. Las playlists propias solo dan nombre a su lista. */
 export function targetFolder(c: Collection) {
-  if (c.key === "f:") return "Canciones sueltas";
+  if (isOwn(c)) return c.name.replace(/[\\/]/g, "_");
+  if (c.key === "f:") return LOOSE;
   if (c.key.startsWith("f:")) return c.key.slice(2);
   // Las barras de los nombres ("AC/DC") no son subcarpetas.
   const first = c.tracks[0];
@@ -85,10 +95,21 @@ function request(settings: TransferSettings, library: string, collections: Colle
       shrink: settings.codec === "original" ? null : { codec: settings.codec, kbps: settings.kbps },
       convertOpus: settings.convertOpus,
     },
+    simpleLists: settings.playerLists,
     groups: collections.map((c) => ({
+      id: c.key,
       folder: targetFolder(c),
-      playlist: c.key !== "f:",
-      songs: c.tracks.map(({ path, title, artist, duration, bitrate }) => ({ path, title, artist, duration, bitrate })),
+      playlist: c.key !== "f:" && !isOwn(c),
+      rootList: isOwn(c) || (settings.playerLists && c.key.startsWith("f:") && c.key !== "f:"),
+      songs: c.tracks.map(({ path, title, artist, duration, bitrate, folder }) => ({
+        path,
+        title,
+        artist,
+        duration,
+        bitrate,
+        // Las de una playlist propia van en la carpeta que tienen en la biblioteca, sin duplicarlas.
+        folder: isOwn(c) ? folder || LOOSE : null,
+      })),
     })),
   };
 }
@@ -123,6 +144,7 @@ export function describeSummary(s: TransferSummary) {
   const parts = [
     s.copied > 0 && `${songs(s.copied)} ${s.copied === 1 ? "pasada" : "pasadas"}`,
     s.present > 0 && `${s.present} ya ${s.present === 1 ? "estaba" : "estaban"}`,
+    s.lists > 0 && `${s.lists} ${s.lists === 1 ? "lista actualizada" : "listas actualizadas"}`,
     s.failed.length > 0 && `${s.failed.length} con error`,
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : "No se ha pasado ninguna canción";

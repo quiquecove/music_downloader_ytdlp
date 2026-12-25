@@ -52,7 +52,7 @@ export function MiniPlayer() {
   return (
     <div className="mini" data-tauri-drag-region>
       <div className="mini-cover" data-tauri-drag-region>
-        {t ? <Thumb key={t.path} src={coverSrc(t.path)} size={72} /> : <span className="thumb placeholder" />}
+        {t ? <Thumb key={t.path} src={coverSrc(t)} size={72} /> : <span className="thumb placeholder" />}
       </div>
       <div className="mini-body" data-tauri-drag-region>
         <div className="mini-text" data-tauri-drag-region>

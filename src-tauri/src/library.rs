@@ -3,20 +3,25 @@
 //! reproducir un archivo (p. ej. ALAC en Windows u Opus en un macOS antiguo), lo convierte a AAC
 //! con el ffmpeg de la app en la caché.
 //!
+//! Lo leído de cada carpeta se guarda en la caché de la app: al volver a ella solo se abren los
+//! archivos nuevos o cambiados (por fecha y tamaño) y se olvidan los que ya no están.
+//!
 //! El audio se reproduce en el WebView (`<audio>`) a través del protocolo `asset` de Tauri,
 //! que solo deja leer lo que se añade aquí a su ámbito: la carpeta de la biblioteca, los
 //! archivos que se piden reproducir y la caché de conversiones.
 
+use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 use lofty::config::ParseOptions;
 use lofty::picture::PictureType;
 use lofty::prelude::*;
 use lofty::probe::Probe;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{AppHandle, Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 use tauri_plugin_shell::ShellExt;
@@ -28,8 +33,10 @@ pub const AUDIO_EXTENSIONS: &[&str] = &["mp3", "m4a", "aac", "flac", "opus", "og
 /// Para no quedarse colgado con una carpeta enorme (p. ej. si se elige el disco entero).
 const MAX_TRACKS: usize = 50_000;
 const MAX_DEPTH: usize = 10;
+/// Súbelo si cambia `Track` o lo que lee `read_track`: las cachés de otra versión se descartan.
+const SCAN_CACHE_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
     pub path: String,
@@ -182,27 +189,186 @@ fn allow_file<R: Runtime>(app: &AppHandle<R>, path: &Path) {
     let _ = app.asset_protocol_scope().allow_file(path);
 }
 
-/// Todas las canciones de la carpeta de la biblioteca.
-#[tauri::command]
-pub async fn library_scan(app: AppHandle, dir: String) -> Result<Vec<Track>, String> {
-    let root = PathBuf::from(&dir);
+/// Lo que identifica una versión de un archivo: si no cambia, no hace falta volver a abrirlo.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+struct Stamp {
+    size: u64,
+    /// Nanosegundos desde 1970 (lo que dé el disco: en FAT son 2 s, por eso también el tamaño).
+    modified: u64,
+}
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some(Stamp {
+        size: meta.len(),
+        modified: modified.as_nanos() as u64,
+    })
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedTrack {
+    stamp: Stamp,
+    track: Track,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ScanCache {
+    version: u32,
+    root: String,
+    tracks: Vec<CachedTrack>,
+}
+
+/// Lo guardado de esa carpeta. Vacío si no hay nada, está estropeado o es de otra versión.
+fn load_scan(file: &Path, root: &Path) -> Vec<CachedTrack> {
+    std::fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<ScanCache>(&bytes).ok())
+        .filter(|c| c.version == SCAN_CACHE_VERSION && c.root == root.to_string_lossy())
+        .map(|c| c.tracks)
+        .unwrap_or_default()
+}
+
+fn save_scan(file: &Path, root: &Path, tracks: Vec<CachedTrack>) -> Result<(), String> {
+    let cache = ScanCache {
+        version: SCAN_CACHE_VERSION,
+        root: root.to_string_lossy().into_owned(),
+        tracks,
+    };
+    let bytes = serde_json::to_vec(&cache).map_err(|e| e.to_string())?;
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    // Con un temporal: si la app se cierra a medias, no queda una caché cortada.
+    let tmp = file.with_extension("tmp");
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, file).map_err(|e| e.to_string())
+}
+
+/// Canciones de la carpeta, abriendo solo las que no están en la caché o han cambiado (todas,
+/// con `force`). Devuelve también cuántas ha abierto.
+fn scan(root: &Path, cache: Option<&Path>, force: bool) -> (Vec<Track>, usize) {
+    let saved = cache.map(|f| load_scan(f, root)).unwrap_or_default();
+    let saved_count = saved.len();
+    let mut known: HashMap<String, CachedTrack> = saved
+        .into_iter()
+        .map(|c| (c.track.path.clone(), c))
+        .collect();
+    let mut read = 0;
+    let mut tracks = Vec::new();
+    let mut entries = Vec::new();
+    for path in walk(root) {
+        // Antes de leer: si el archivo cambia mientras tanto, la próxima vez se vuelve a leer.
+        let now = stamp(&path);
+        let hit = known
+            .remove(path.to_string_lossy().as_ref())
+            .filter(|c| !force && Some(c.stamp) == now);
+        let track = match hit {
+            Some(c) => c.track,
+            None => {
+                read += 1;
+                read_track(&path, Some(root))
+            }
+        };
+        // Sin duración no se pudo leer (a medio copiar, sin permiso…): se reintenta otro día.
+        if let (Some(stamp), Some(_)) = (now, track.duration) {
+            entries.push(CachedTrack {
+                stamp,
+                track: track.clone(),
+            });
+        }
+        tracks.push(track);
+    }
+    if let Some(file) = cache {
+        if read > 0 || entries.len() != saved_count {
+            // Sin caché todo funciona igual, solo que más despacio.
+            let _ = save_scan(file, root, entries);
+        }
+    }
+    (tracks, read)
+}
+
+/// Archivo de caché de una carpeta (uno por carpeta, para no perderlo al cambiar de una a otra).
+fn scan_cache_file(app: &AppHandle, root: &Path) -> Option<PathBuf> {
+    let mut h = DefaultHasher::new();
+    root.hash(&mut h);
+    let dir = app.path().app_cache_dir().ok()?;
+    let name = format!("{:016x}.json", h.finish());
+    Some(dir.join("library").join(name))
+}
+
+/// Comprueba la carpeta de la biblioteca y deja que el WebView lea sus canciones y portadas.
+fn open_library(app: &AppHandle, dir: &str) -> Result<PathBuf, String> {
+    let root = PathBuf::from(dir);
     if !root.is_dir() {
         return Err(format!("No existe la carpeta {dir}"));
     }
     app.asset_protocol_scope()
         .allow_directory(&root, true)
         .map_err(|e| e.to_string())?;
+    Ok(root)
+}
+
+/// Lo que se vio la última vez en la carpeta, sin mirar el disco, para enseñarlo al momento
+/// mientras `library_scan` busca cambios.
+#[tauri::command]
+pub async fn library_cached(app: AppHandle, dir: String) -> Result<Vec<Track>, String> {
+    let root = open_library(&app, &dir)?;
+    let cache = scan_cache_file(&app, &root);
     tauri::async_runtime::spawn_blocking(move || {
-        walk(&root)
-            .iter()
-            .map(|p| read_track(p, Some(&root)))
+        cache
+            .map(|f| load_scan(&f, &root))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| c.track)
             .collect()
     })
     .await
     .map_err(|e| e.to_string())
 }
 
-/// Canciones sueltas (las del historial, la cola de descargas o la cola guardada del reproductor).
+/// Todas las canciones de la carpeta de la biblioteca, al día. `force` vuelve a abrirlas todas.
+#[tauri::command]
+pub async fn library_scan(
+    app: AppHandle,
+    dir: String,
+    force: Option<bool>,
+) -> Result<Vec<Track>, String> {
+    /// De una en una: así dos lecturas seguidas no abren lo mismo ni se pisan la caché.
+    static SCANNING: Mutex<()> = Mutex::new(());
+
+    let root = open_library(&app, &dir)?;
+    let cache = scan_cache_file(&app, &root);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one = SCANNING.lock().unwrap_or_else(|e| e.into_inner());
+        scan(&root, cache.as_deref(), force.unwrap_or(false)).0
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// De estas rutas, las que siguen en el disco, ya listas para reproducirse. No las abre: la cola
+/// guardada del reproductor puede ser la biblioteca entera.
+#[tauri::command]
+pub async fn library_existing(app: AppHandle, paths: Vec<String>) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths
+            .into_iter()
+            .filter(|p| {
+                let path = Path::new(p);
+                let exists = is_audio(path) && path.is_file();
+                if exists {
+                    allow_file(&app, path);
+                }
+                exists
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Canciones sueltas (las del historial o la cola de descargas).
 #[tauri::command]
 pub async fn library_tracks(app: AppHandle, paths: Vec<String>) -> Result<Vec<Track>, String> {
     let files: Vec<PathBuf> = paths
@@ -432,5 +598,75 @@ mod tests {
         assert_eq!(missing.title, "Canción");
         assert_eq!(missing.artist.as_deref(), Some("Artista"));
         assert_eq!(missing.track, Some(5));
+    }
+
+    /// Biblioteca de prueba en una carpeta temporal propia: (raíz, archivo de caché).
+    fn temp_library(name: &str, songs: &[&str]) -> (PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("md-scan-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("music");
+        std::fs::create_dir_all(root.join("Playlist")).unwrap();
+        for song in songs {
+            std::fs::copy(fixtures().join("audio.m4a"), root.join(song)).unwrap();
+        }
+        (root, base.join("cache/scan.json"))
+    }
+
+    #[test]
+    fn second_scan_opens_nothing() {
+        let (root, cache) = temp_library("same", &["A - Uno.m4a", "Playlist/B - Dos.m4a"]);
+        let (first, read) = scan(&root, Some(&cache), false);
+        assert_eq!((first.len(), read), (2, 2));
+        let (second, read) = scan(&root, Some(&cache), false);
+        assert_eq!(read, 0);
+        assert_eq!(second, first);
+        let saved: Vec<Track> = load_scan(&cache, &root)
+            .into_iter()
+            .map(|c| c.track)
+            .collect();
+        assert_eq!(saved, first);
+        // El botón de recargar sí las abre todas.
+        assert_eq!(scan(&root, Some(&cache), true).1, 2);
+    }
+
+    #[test]
+    fn rescan_opens_only_new_and_changed_and_forgets_deleted() {
+        let (root, cache) = temp_library("diff", &["Uno.m4a", "Dos.m4a", "Tres.m4a"]);
+        scan(&root, Some(&cache), false);
+        std::fs::copy(fixtures().join("audio.m4a"), root.join("Nueva.m4a")).unwrap();
+        std::fs::remove_file(root.join("Uno.m4a")).unwrap();
+        // Mismo tamaño y otra fecha: como al editar las etiquetas en el hueco que ya había.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(root.join("Dos.m4a"))
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        let (tracks, read) = scan(&root, Some(&cache), false);
+        assert_eq!(read, 2);
+        let names: Vec<_> = tracks
+            .iter()
+            .map(|t| Path::new(&t.path).file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(names, ["Dos.m4a", "Nueva.m4a", "Tres.m4a"]);
+        assert_eq!(scan(&root, Some(&cache), false).1, 0);
+        // Solo borrar también actualiza lo guardado.
+        std::fs::remove_file(root.join("Tres.m4a")).unwrap();
+        assert_eq!(scan(&root, Some(&cache), false).1, 0);
+        assert_eq!(load_scan(&cache, &root).len(), 2);
+    }
+
+    #[test]
+    fn broken_cache_or_file_is_read_again() {
+        let (root, cache) = temp_library("broken", &["Uno.m4a"]);
+        std::fs::write(root.join("Rota.m4a"), b"a medio copiar").unwrap();
+        assert_eq!(scan(&root, Some(&cache), false).0.len(), 2);
+        // La que no se pudo leer sale en la lista, pero se reintenta.
+        assert_eq!(scan(&root, Some(&cache), false).1, 1);
+        std::fs::write(&cache, b"{\"version\":").unwrap();
+        assert_eq!(scan(&root, Some(&cache), false).1, 2);
+        // Otra carpeta no aprovecha una caché que no es suya.
+        assert!(load_scan(&cache, Path::new("/otra")).is_empty());
     }
 }

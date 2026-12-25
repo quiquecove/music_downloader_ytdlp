@@ -23,6 +23,7 @@ const KNOWN_HOSTS = [
   // Se leen sus listas y se buscan las canciones en YouTube Music.
   "open.spotify.com",
   "tidal.com",
+  "qobuz.com",
 ];
 
 /** Todos los enlaces http(s) del texto, sin repetir y sin la puntuación final. */

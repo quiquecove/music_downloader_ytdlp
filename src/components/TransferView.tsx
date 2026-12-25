@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Collection, albums, coverSrc, folders, totalDuration } from "../library";
 import type { Track } from "../library";
+import { ownCollections } from "../ownPlaylists";
+import type { OwnPlaylist } from "../ownPlaylists";
 import {
   BITRATES,
   Bitrate,
@@ -16,10 +18,17 @@ import type { Transfer } from "../useTransfer";
 import { Icon } from "./Icon";
 import { Thumb } from "./Thumb";
 
-type Mode = "folders" | "albums";
+type Mode = "folders" | "albums" | "own";
+const MODES: { value: Mode; label: string }[] = [
+  { value: "folders", label: "Playlists y carpetas" },
+  { value: "albums", label: "Discos" },
+  { value: "own", label: "Mis playlists" },
+];
 
 interface Props {
   tracks: Track[];
+  /** Playlists propias. */
+  own: OwnPlaylist[];
   /** Carpeta de la biblioteca. */
   library: string;
   transfer: Transfer;
@@ -31,17 +40,23 @@ interface Props {
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** "Pasar al móvil": elegir destino, calidad y qué playlists o discos se copian. */
-export function TransferView({ tracks, library, transfer, initial, onBack }: Props) {
+export function TransferView({ tracks, own, library, transfer, initial, onBack }: Props) {
   const { settings, change, running, progress, summary } = transfer;
-  const [mode, setMode] = useState<Mode>(initial?.startsWith("a:") ? "albums" : "folders");
+  const [mode, setMode] = useState<Mode>(
+    initial?.startsWith("a:") ? "albums" : initial?.startsWith("p:") ? "own" : "folders",
+  );
   const [selected, setSelected] = useState<Set<string>>(() => new Set(initial ? [initial] : []));
   const [plan, setPlan] = useState<TransferPlan | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
 
-  const groups = useMemo(() => (mode === "albums" ? albums(tracks) : folders(tracks)), [tracks, mode]);
+  const groups = useMemo(() => {
+    if (mode === "albums") return albums(tracks);
+    if (mode === "folders") return folders(tracks);
+    return ownCollections(own, tracks).filter((g) => g.tracks.length > 0);
+  }, [tracks, own, mode]);
   const chosen = useMemo(() => groups.filter((g) => selected.has(g.key)), [groups, selected]);
   const hasOpus = chosen.some((g) => g.tracks.some((t) => /\.opus$/i.test(t.path)));
-  const { dest, codec, kbps, convertOpus } = settings;
+  const { dest, codec, kbps, convertOpus, playerLists } = settings;
 
   // Se recalcula al cambiar algo y al terminar una copia (lo pasado ya cuenta como hecho).
   useEffect(() => {
@@ -50,7 +65,7 @@ export function TransferView({ tracks, library, transfer, initial, onBack }: Pro
     if (!dest || running) return;
     let cancelled = false;
     const t = setTimeout(() => {
-      planTransfer({ dest, codec, kbps, convertOpus }, library, chosen)
+      planTransfer({ dest, codec, kbps, convertOpus, playerLists }, library, chosen)
         .then((p) => !cancelled && setPlan(p))
         .catch((err) => !cancelled && setPlanError(String(err)));
     }, 150);
@@ -58,7 +73,7 @@ export function TransferView({ tracks, library, transfer, initial, onBack }: Pro
       cancelled = true;
       clearTimeout(t);
     };
-  }, [dest, codec, kbps, convertOpus, library, chosen, running]);
+  }, [dest, codec, kbps, convertOpus, playerLists, library, chosen, running]);
 
   const full = plan?.free != null && plan.bytes > plan.free;
 
@@ -152,6 +167,21 @@ export function TransferView({ tracks, library, transfer, initial, onBack }: Pro
             Pasar a MP3 las canciones en Opus (muchos reproductores MP3, coches y el iPhone no las leen)
           </label>
         )}
+        <label className="inline check">
+          <input
+            type="checkbox"
+            checked={playerLists}
+            disabled={running}
+            onChange={(e) => change({ playerLists: e.currentTarget.checked })}
+          />
+          Listas para reproductores MP3 como el HiFi Walker H2 (quítalo si es para un móvil)
+        </label>
+        {playerLists && (
+          <p className="hint">
+            Las listas .m3u8 van en la carpeta principal del destino. Elige la tarjeta entera, no una carpeta de dentro:
+            el H2 solo las lee ahí, en Category › TF Card.
+          </p>
+        )}
       </div>
 
       {(running || summary || transfer.error) && (
@@ -211,17 +241,17 @@ export function TransferView({ tracks, library, transfer, initial, onBack }: Pro
 
       <div className="toolbar">
         <div className="segmented" role="tablist">
-          {(["folders", "albums"] as const).map((m) => (
+          {MODES.map((m) => (
             <button
-              key={m}
+              key={m.value}
               type="button"
               role="tab"
-              aria-selected={mode === m}
-              className={mode === m ? "selected" : ""}
+              aria-selected={mode === m.value}
+              className={mode === m.value ? "selected" : ""}
               disabled={running}
-              onClick={() => changeMode(m)}
+              onClick={() => changeMode(m.value)}
             >
-              {m === "folders" ? "Playlists y carpetas" : "Discos"}
+              {m.label}
             </button>
           ))}
         </div>
@@ -242,7 +272,11 @@ export function TransferView({ tracks, library, transfer, initial, onBack }: Pro
       </div>
 
       {groups.length === 0 ? (
-        <p className="empty">Ninguna canción tiene el disco en las etiquetas. Mira en Playlists y carpetas.</p>
+        <p className="empty">
+          {mode === "own"
+            ? "Aún no tienes canciones en Favoritas ni en tus playlists. Añádelas desde la Biblioteca."
+            : "Ninguna canción tiene el disco en las etiquetas. Mira en Playlists y carpetas."}
+        </p>
       ) : (
         <ul className="track-list transfer-list">
           {groups.map((g) => (
@@ -268,10 +302,10 @@ export function TransferView({ tracks, library, transfer, initial, onBack }: Pro
         </div>
         <button
           type="button"
-          disabled={running || !plan || plan.pending === 0 || full}
+          disabled={running || !plan || plan.pending + plan.lists === 0 || full}
           onClick={() => transfer.start(library, chosen)}
         >
-          {plan && plan.pending > 0 ? `Pasar ${plural(plan.pending, "canción", "canciones")}` : "Pasar"}
+          {plan && plan.pending > 0 ? `Pasar ${plural(plan.pending, "canción", "canciones")}` : plan && plan.lists > 0 ? "Actualizar listas" : "Pasar"}
         </button>
       </div>
     </div>
@@ -283,6 +317,9 @@ function describePlan(chosen: number, plan: TransferPlan | null, hasDest: boolea
   if (!hasDest) return "Elige primero el destino.";
   if (chosen === 0) return "Marca lo que quieras llevarte.";
   if (!plan) return "Calculando…";
+  if (plan.pending === 0 && plan.lists > 0) {
+    return `Las canciones ya están en el destino. ${plan.lists === 1 ? "Falta actualizar 1 lista." : `Falta actualizar ${plan.lists} listas.`}`;
+  }
   if (plan.pending === 0) return "Todo lo marcado ya está en el destino.";
   const size = `${plan.converted > 0 ? "Unos " : ""}${formatBytes(plan.bytes)}`;
   return plan.present > 0 ? `${size} · ${plan.present} ya ${plan.present === 1 ? "está" : "están"}` : size;
@@ -300,7 +337,7 @@ function Row({ group: g, checked, disabled, onToggle }: RowProps) {
     <li>
       <label className="track-row clickable">
         <input type="checkbox" checked={checked} disabled={disabled} onChange={onToggle} />
-        <Thumb src={coverSrc(g.tracks[0].path)} size={40} />
+        <Thumb src={coverSrc(g.tracks[0])} size={40} />
         <div className="track-text">
           <span className="title">{g.name}</span>
           <span className="meta">
