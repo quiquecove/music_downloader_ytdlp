@@ -40,8 +40,8 @@ export function TransferView({ tracks, library, transfer, initial, onBack }: Pro
 
   const groups = useMemo(() => (mode === "albums" ? albums(tracks) : folders(tracks)), [tracks, mode]);
   const chosen = useMemo(() => groups.filter((g) => selected.has(g.key)), [groups, selected]);
-  const hasOpus = chosen.some((g) => g.tracks.some((t) => /\.(opus|ogg|oga)$/i.test(t.path)));
-  const { dest, codec, kbps } = settings;
+  const hasOpus = chosen.some((g) => g.tracks.some((t) => /\.opus$/i.test(t.path)));
+  const { dest, codec, kbps, convertOpus } = settings;
 
   // Se recalcula al cambiar algo y al terminar una copia (lo pasado ya cuenta como hecho).
   useEffect(() => {
@@ -50,7 +50,7 @@ export function TransferView({ tracks, library, transfer, initial, onBack }: Pro
     if (!dest || running) return;
     let cancelled = false;
     const t = setTimeout(() => {
-      planTransfer({ dest, codec, kbps }, library, chosen)
+      planTransfer({ dest, codec, kbps, convertOpus }, library, chosen)
         .then((p) => !cancelled && setPlan(p))
         .catch((err) => !cancelled && setPlanError(String(err)));
     }, 150);
@@ -58,7 +58,7 @@ export function TransferView({ tracks, library, transfer, initial, onBack }: Pro
       cancelled = true;
       clearTimeout(t);
     };
-  }, [dest, codec, kbps, library, chosen, running]);
+  }, [dest, codec, kbps, convertOpus, library, chosen, running]);
 
   const full = plan?.free != null && plan.bytes > plan.free;
 
@@ -136,12 +136,22 @@ export function TransferView({ tracks, library, transfer, initial, onBack }: Pro
         </div>
         <p className="hint">
           {codec === "original"
-            ? "Se copian los archivos tal cual, sin perder nada."
+            ? hasOpus && convertOpus
+              ? "Se copian los archivos tal cual, menos los que están en Opus. Tu biblioteca no cambia."
+              : "Se copian los archivos tal cual, sin perder nada."
             : "Ocupa menos a cambio de algo de calidad. Lo que ya es pequeño se copia sin convertir y tu biblioteca no cambia."}
-          {codec === "original" &&
-            hasOpus &&
-            " Hay canciones en Opus: Android las reproduce, pero en iPhone necesitas una app como VLC o pasarlas a AAC."}
         </p>
+        {codec === "original" && hasOpus && (
+          <label className="inline check">
+            <input
+              type="checkbox"
+              checked={convertOpus}
+              disabled={running}
+              onChange={(e) => change({ convertOpus: e.currentTarget.checked })}
+            />
+            Pasar a MP3 las canciones en Opus (muchos reproductores MP3, coches y el iPhone no las leen)
+          </label>
+        )}
       </div>
 
       {(running || summary || transfer.error) && (

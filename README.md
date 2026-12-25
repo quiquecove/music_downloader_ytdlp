@@ -64,7 +64,9 @@ La app no está firmada con un certificado de Apple ni de Microsoft, así que la
 ## Presets de formato
 
 - **Máxima calidad · original**: el mejor audio que da la web, sin recodificar. En YouTube
-  suele ser Opus (~160 kbps) o AAC.
+  suele ser Opus (~160 kbps) o AAC. Con «Evitar Opus» (activado de serie) se baja el mejor audio
+  en otro formato, porque muchos reproductores MP3 y coches no leen los `.opus`: en YouTube, AAC en
+  `.m4a`, sin recodificar. Si la web solo da Opus, se convierte a MP3.
 - **Apple Music · ALAC**: sin pérdida en `.m4a`; Apple Music, el Finder y el iPhone lo leen
   con su portada.
 - **Álbum para CD · FLAC**: sin pérdida, con portada y número de pista (Apple Music no lee FLAC).
@@ -80,7 +82,7 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 
 - **Buscar sin enlace**: escribe el nombre de una canción (o varias, una por línea) y descárgala desde los resultados de YouTube Music, con artista, álbum, duración y portada. «Canciones» es el audio oficial de los discos; «Vídeos», los videoclips, directos y versiones. Usa la API interna de YouTube Music, que no está documentada; si deja de responder, busca en YouTube con yt-dlp.
 - **Varios enlaces a la vez**: pégalos uno por línea (Mayús+Intro para saltar de línea) o arrástralos desde el navegador a la ventana.
-- **Portapapeles**: al volver a la app, si has copiado un enlace de YouTube, SoundCloud, Bandcamp… te ofrece añadirlo. Se desactiva en el pie de la ventana.
+- **Portapapeles**: al volver a la app, si has copiado un enlace de YouTube, SoundCloud, Bandcamp… te ofrece añadirlo, también si vuelves a copiar uno anterior (en Linux, si entre medias has copiado otra cosa). Se desactiva en el pie de la ventana.
 - **Vídeo**: «Vídeo MP4 · 1080p» (H.264, se ve en cualquier sitio) y «Vídeo 4K · MKV» (máxima resolución), con subtítulos en español e inglés.
 - **Carpetas Artista/Álbum**: opción para guardar como `Artista/Álbum/NN - Canción`.
 - **Versión oficial**: al pegar un vídeo de YouTube busca su versión de YouTube Music ("- Topic") y te la ofrece.
@@ -89,7 +91,7 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 - **MusicBrainz**: completa álbum, fecha, artista del álbum y número de pista si encuentra la canción con seguridad.
 - **Calidad de origen**: la vista previa muestra el códec y el bitrate reales y avisa si conviertes audio con pérdida a FLAC/ALAC/WAV.
 - **Vista previa**: playlists y lotes de enlaces muestran portada, artista y duración con una casilla por canción. Lo que ya tienes descargado aparece desmarcado.
-- **Pasar al móvil**: en «Biblioteca», copia playlists o discos a un USB, una tarjeta o una carpeta sincronizada (iCloud Drive, Google Drive, OneDrive, Syncthing). Por defecto se mantiene la calidad original; para ahorrar espacio se puede convertir a AAC o MP3 a 256, 192 o 128 kbps, con etiquetas y una portada más pequeña, sin tocar la biblioteca. Lo que ya ocupa menos se copia sin convertir y nunca se sube el bitrate por encima de lo que aporta el original. Cada playlist va en su carpeta con una lista `.m3u8` que guarda el orden. La siguiente vez solo se pasa lo nuevo o lo que ha cambiado: el destino lleva un `.music-downloader.json` con lo que puso la app. Si cambias de formato, la copia anterior se sustituye; los archivos que no puso la app no se tocan, y lo que quites de la biblioteca no se borra del móvil.
+- **Pasar al móvil**: en «Biblioteca», copia playlists o discos a un USB, una tarjeta o una carpeta sincronizada (iCloud Drive, Google Drive, OneDrive, Syncthing). Por defecto se mantiene la calidad original, salvo los `.opus`, que se pasan a MP3 a 256 kbps porque muchos reproductores no los leen (se puede desactivar); para ahorrar espacio se puede convertir a AAC o MP3 a 256, 192 o 128 kbps, con etiquetas y una portada más pequeña, sin tocar la biblioteca. Lo que ya ocupa menos se copia sin convertir y nunca se sube el bitrate por encima de lo que aporta el original. Cada playlist va en su carpeta con una lista `.m3u8` que guarda el orden. La siguiente vez solo se pasa lo nuevo o lo que ha cambiado: el destino lleva un `.music-downloader.json` con lo que puso la app. Si cambias de formato, la copia anterior se sustituye; los archivos que no puso la app no se tocan, y lo que quites de la biblioteca no se borra del móvil.
 - **Cookies del navegador**: para contenido que pide sesión, como YouTube Music Premium.
 - **Historial**: buscador de lo descargado y aviso si vuelves a bajar algo.
 - **Pistas con error**: las que fallan salen aparte, arriba de «Descargas», agrupadas por playlist o álbum y con el motivo. Se reintentan o se quitan una a una o todas juntas. Al reintentar se usan las cookies del navegador elegido en ese momento. Si el enlace ya no sirve (borrado, privado, bloqueado en tu país…), «Buscar otra versión» busca la canción en YouTube Music y la descarga con el mismo número y en la misma carpeta; también puedes pegar otro enlace.

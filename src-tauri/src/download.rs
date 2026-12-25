@@ -32,6 +32,9 @@ pub struct Downloads {
 pub enum AudioFormat {
     /// El mejor audio disponible, sin recodificar (normalmente Opus o AAC).
     Best,
+    /// Como `Best`, pero sin Opus, que muchos reproductores MP3 no leen: el mejor audio en otro
+    /// códec (en YouTube, AAC) y, si la web solo da Opus, convertido a MP3.
+    Compatible,
     Mp3,
     Flac,
     /// Apple Lossless (.m4a): sin pérdida y con portada visible en Apple Music, Finder e iPhone.
@@ -48,6 +51,8 @@ impl AudioFormat {
     fn as_arg(self) -> &'static str {
         match self {
             AudioFormat::Best => "best",
+            // Reglas por extensión: YouTube da el Opus en .webm.
+            AudioFormat::Compatible => "webm>mp3/opus>mp3/best",
             AudioFormat::Mp3 => "mp3",
             AudioFormat::Flac => "flac",
             AudioFormat::Alac => "alac",
@@ -69,6 +74,10 @@ impl AudioFormat {
                 "bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=1080]+ba/b[height<=1080]/b"
             }
             AudioFormat::Video4k => "bv*+ba/b",
+            // Tampoco Dolby, que se lee en menos sitios aún. "?" = vale si no se sabe el códec.
+            AudioFormat::Compatible => {
+                "bestaudio[acodec!*=?opus][acodec!^=?ec-3][acodec!^=?ac-3]/bestaudio/best"
+            }
             _ => "bestaudio/best",
         }
     }
@@ -399,8 +408,9 @@ fn build_args(
         ]);
     }
 
-    if format == AudioFormat::Mp3 {
+    if matches!(format, AudioFormat::Mp3 | AudioFormat::Compatible) {
         // VBR de máxima calidad. En "best" no se recodifica y en FLAC/WAV no aplica.
+        // En "compatible" solo cuenta cuando hay que pasar de Opus a MP3.
         args.extend(["--audio-quality".into(), "0".into()]);
     }
 
@@ -658,6 +668,20 @@ mod tests {
         );
         let mp3 = build_args("u", AudioFormat::Mp3, &t, None, None).unwrap();
         assert!(mp3.windows(3).any(|w| w == ["-x", "--audio-format", "mp3"]));
+    }
+
+    #[test]
+    fn compatible_avoids_opus_and_converts_it_if_there_is_nothing_else() {
+        let format: AudioFormat = serde_json::from_str("\"compatible\"").unwrap();
+        let args = build_args("u", format, &Target::default(), None, None).unwrap();
+        let has = |a: &str, b: &str| args.windows(2).any(|w| w == [a, b]);
+        assert!(has(
+            "-f",
+            "bestaudio[acodec!*=?opus][acodec!^=?ec-3][acodec!^=?ac-3]/bestaudio/best"
+        ));
+        assert!(has("--audio-format", "webm>mp3/opus>mp3/best"));
+        assert!(has("--audio-quality", "0"));
+        assert!(args.contains(&"--embed-thumbnail".to_string()));
     }
 
     #[test]

@@ -1,3 +1,4 @@
+mod clipboard;
 mod cover;
 mod download;
 mod library;
@@ -36,6 +37,7 @@ pub fn run() {
         .manage(download::Downloads::default())
         .manage(loudness::LoudnessCache::default())
         .invoke_handler(tauri::generate_handler![
+            clipboard::clipboard_change,
             download::default_output_dir,
             download::start_download,
             download::cancel_download,

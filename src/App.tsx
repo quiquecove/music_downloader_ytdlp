@@ -1,4 +1,6 @@
 import { DragEvent, FormEvent, KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
@@ -9,7 +11,9 @@ import {
   Download,
   YtdlpInfo,
   FORMATS,
+  NO_OPUS_HINT,
   cancelDownload,
+  chosenSource,
   isVideo,
   defaultOutputDir,
   isActive,
@@ -30,7 +34,7 @@ import { describeSummary } from "./transfer";
 import { checkAppUpdate, installAppUpdate } from "./appUpdate";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { HistoryEntry, addEntry, loadHistory, mediaKey, saveHistory } from "./history";
-import { clipboardLinks, linksFromInput, songQueries } from "./links";
+import { clipboardKey, clipboardLinks, linksFromInput, songQueries } from "./links";
 import { Search, SearchGroup, SearchKind, Song, searchSongs } from "./search";
 import {
   Preview,
@@ -133,6 +137,7 @@ function App() {
   const [outputDir, setOutputDir] = useState(saved.outputDir ?? "");
   const [cookies, setCookies] = useState(saved.cookies ?? "");
   const [watchClipboard, setWatchClipboard] = useState(saved.watchClipboard ?? true);
+  const [avoidOpus, setAvoidOpus] = useState(saved.avoidOpus ?? true);
   const [organize, setOrganize] = useState(saved.organize ?? false);
   const [preferOfficial, setPreferOfficial] = useState(saved.preferOfficial ?? true);
   const [musicbrainz, setMusicbrainz] = useState(saved.musicbrainz ?? true);
@@ -197,12 +202,13 @@ function App() {
         cookies,
         concurrency,
         watchClipboard,
+        avoidOpus,
         organize,
         preferOfficial,
         musicbrainz,
         credentials,
       }),
-    [format, outputDir, cookies, concurrency, watchClipboard, organize, preferOfficial, musicbrainz, credentials],
+    [format, outputDir, cookies, concurrency, watchClipboard, avoidOpus, organize, preferOfficial, musicbrainz, credentials],
   );
   useEffect(() => saveQueue(downloads), [downloads]);
   // "Al acabar la cola, seguir con la biblioteca": de la misma carpeta que muestra la pestaña.
@@ -229,28 +235,36 @@ function App() {
   }, []);
 
   // Al volver a la ventana, si has copiado enlaces nuevos de YouTube, SoundCloud…, se ofrecen.
-  // Solo se recuerdan los enlaces (nunca el resto del texto copiado) para no ofrecerlos dos veces.
+  // Solo se recuerdan los enlaces (nunca el resto del texto copiado) para no ofrecer dos veces la misma copia.
   useEffect(() => {
     if (!watchClipboard) {
       setClipboardOffer(null);
       return;
     }
     async function check() {
-      let text: string;
-      try {
-        text = await readText();
-      } catch {
-        return; // Portapapeles vacío o sin texto.
-      }
+      const change = await invoke<number | null>("clipboard_change").catch(() => null);
+      const text = await readText().catch(() => ""); // Falla si está vacío o no hay texto.
       const links = clipboardLinks(text);
-      const key = links.join("\n");
-      if (!key || key === localStorage.getItem(LAST_CLIPBOARD_KEY)) return;
+      const key = clipboardKey(links, change);
+      if (!key) {
+        // Se ha copiado otra cosa: si después se copia el mismo enlace, se vuelve a ofrecer.
+        localStorage.removeItem(LAST_CLIPBOARD_KEY);
+        return;
+      }
+      if (key === localStorage.getItem(LAST_CLIPBOARD_KEY)) return;
       localStorage.setItem(LAST_CLIPBOARD_KEY, key);
       setClipboardOffer(links);
     }
     check();
+    // El "focus" de la página solo llega si el foco estaba en ella; el de la ventana, siempre.
     window.addEventListener("focus", check);
-    return () => window.removeEventListener("focus", check);
+    const unlisten = getCurrentWindow().onFocusChanged(({ payload }) => {
+      if (payload) check();
+    });
+    return () => {
+      window.removeEventListener("focus", check);
+      unlisten.then((f) => f());
+    };
   }, [watchClipboard]);
 
   function remember(d: Download, path: string) {
@@ -329,7 +343,7 @@ function App() {
     setDownloads((list) => list.map((d) => (next.some((n) => n.id === d.id) ? { ...d, status: "starting" } : d)));
 
     for (const d of next) {
-      startDownload(d, (ev) => {
+      startDownload(d, avoidOpus, (ev) => {
         update(d.id, (cur) => reduce(cur, ev));
         if (ev.event === "title") d.title = ev.data.title;
         if (ev.event === "finished") {
@@ -344,7 +358,7 @@ function App() {
         if (ev.event === "failed") batch.current.failed++;
       }).catch((err) => update(d.id, (cur) => ({ ...cur, status: "error", error: String(err) })));
     }
-  }, [downloads, concurrency]);
+  }, [downloads, concurrency, avoidOpus]);
 
   /** Añade a la cola, sin repetir lo que ya está pendiente o descargándose (ni dentro del propio lote). */
   function enqueue(items: Download[], show = true) {
@@ -752,7 +766,7 @@ function App() {
             title: i.title,
             artist: i.artist,
             thumbnail: i.thumbnail ?? g.thumbnail,
-            source: sourceLabel(i.source),
+            source: sourceLabel(chosenSource(i.source, p.format, avoidOpus)),
             organize: p.organize,
             lookup: p.musicbrainz && !isVideo(p.format) ? lookupQuery(i) : null,
             song: lookupQuery(i),
@@ -936,7 +950,7 @@ function App() {
   const done = count(["done"]);
   const failed = count(["error"]);
   const cancelled = count(["cancelled"]);
-  const formatHint = FORMATS.find((f) => f.value === format)?.hint;
+  const formatHint = format === "best" && avoidOpus ? NO_OPUS_HINT : FORMATS.find((f) => f.value === format)?.hint;
   const lines = url.split("\n").length;
   const searching = songQueries(url).length > 0;
 
@@ -944,6 +958,33 @@ function App() {
     // La barra del reproductor va debajo de la zona con scroll, no encima: nunca tapa nada.
     // (main no se reindenta para no mover todo el archivo).
     <div className="shell">
+    {/* Fuera de la zona con scroll: se ve aunque la página esté bajada. */}
+    {clipboardOffer && (
+      <div className="card banner clipboard-banner">
+        <span className="grow-text">
+          {clipboardOffer.length === 1 ? (
+            <>
+              Has copiado <span className="mono">{clipboardOffer[0]}</span>
+            </>
+          ) : (
+            `Has copiado ${clipboardOffer.length} enlaces`
+          )}
+        </span>
+        <button type="button" className="secondary" onClick={() => setClipboardOffer(null)}>
+          Ignorar
+        </button>
+        <button
+          type="button"
+          disabled={!!resolving || !outputDir}
+          onClick={() => {
+            addLinks(clipboardOffer.join("\n"));
+            setClipboardOffer(null);
+          }}
+        >
+          Añadir
+        </button>
+      </div>
+    )}
     <div className="scroll">
     <main
       className="app"
@@ -1007,33 +1048,6 @@ function App() {
         </div>
       )}
 
-      {clipboardOffer && (
-        <div className="card banner">
-          <span className="grow-text">
-            {clipboardOffer.length === 1 ? (
-              <>
-                Has copiado <span className="mono">{clipboardOffer[0]}</span>
-              </>
-            ) : (
-              `Has copiado ${clipboardOffer.length} enlaces`
-            )}
-          </span>
-          <button type="button" className="secondary" onClick={() => setClipboardOffer(null)}>
-            Ignorar
-          </button>
-          <button
-            type="button"
-            disabled={!!resolving || !outputDir}
-            onClick={() => {
-              addLinks(clipboardOffer.join("\n"));
-              setClipboardOffer(null);
-            }}
-          >
-            Añadir
-          </button>
-        </div>
-      )}
-
       {/* En ventanas anchas (pantalla completa) estas dos columnas van lado a lado. */}
       <div className="columns">
         <section className="col col-input">
@@ -1086,6 +1100,12 @@ function App() {
               </label>
             </div>
             <div className="options">
+              {format === "best" && (
+                <label className="inline check" title="Muchos reproductores MP3 y radios de coche no leen archivos .opus">
+                  <input type="checkbox" checked={avoidOpus} onChange={(e) => setAvoidOpus(e.currentTarget.checked)} />
+                  Evitar Opus (para reproductores MP3)
+                </label>
+              )}
               <label className="inline check">
                 <input type="checkbox" checked={organize} onChange={(e) => setOrganize(e.currentTarget.checked)} />
                 Ordenar en carpetas Artista/Álbum
@@ -1141,6 +1161,7 @@ function App() {
           {preview && (
             <PreviewCard
               preview={preview}
+              avoidOpus={avoidOpus}
               onChange={setPreview}
               onConfirm={confirmPreview}
               onSearchVideos={searchVideos}
