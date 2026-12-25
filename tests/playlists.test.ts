@@ -25,6 +25,14 @@ test("reconoce la misma playlist con enlaces distintos", () => {
     playlistId("spotify:playlist:37abc"),
   );
   assert.equal(playlistId("https://listen.tidal.com/playlist/ab-1"), playlistId("https://tidal.com/browse/playlist/ab-1"));
+  assert.equal(
+    playlistId("https://www.qobuz.com/ie-en/playlists/3384606"),
+    playlistId("https://open.qobuz.com/playlist/3384606?x=1"),
+  );
+  assert.equal(
+    playlistId("https://www.qobuz.com/us-en/album/rumours-fleetwood-mac/0603497941032"),
+    playlistId("https://www.qobuz.com/album/rumours/0603497941032/"),
+  );
   assert.notEqual(playlistId("https://x.com/set?id=1"), playlistId("https://x.com/set?id=2"));
 });
 
@@ -74,4 +82,11 @@ test("guardar otra vez conserva los ajustes", () => {
   assert.equal(again.length, 1);
   assert.equal(again[0].format, "flac");
   assert.deepEqual(again[0].seen, [trackKey(song("b", 2))]);
+});
+
+test("Qobuz no se sincroniza sola: leerla abre una ventana", () => {
+  const items = [track("X", 1, "found")];
+  const [q] = follow([], group(items, { service: "qobuz", url: "https://open.qobuz.com/playlist/1" }), preview);
+  const [s] = follow([], group(items, { service: "spotify", url: "spotify:playlist:1" }), preview);
+  assert.deepEqual([q.auto, s.auto], [false, true]);
 });

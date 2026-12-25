@@ -1,7 +1,7 @@
 import { FormEvent, useState } from "react";
 import { AudioFormat, Download, FORMATS, isActive } from "../downloads";
 import { formatDate } from "../history";
-import { SavedPlaylist } from "../playlists";
+import { SavedPlaylist, canAutoSync } from "../playlists";
 import { SERVICE_NAME } from "../streaming";
 import { Thumb } from "./Thumb";
 
@@ -59,7 +59,7 @@ export function PlaylistsView(props: Props) {
       {playlists.length === 0 && (
         <p className="empty">
           Guarda una playlist y la app bajará solo las canciones que se añadan. Vale cualquiera de YouTube, SoundCloud,
-          Spotify o Tidal.
+          Spotify, Tidal o Qobuz.
         </p>
       )}
       {playlists.map((p) => (
@@ -138,10 +138,16 @@ function Card({
       )}
 
       <div className="saved-options">
-        <label className="inline check">
-          <input type="checkbox" checked={p.auto} onChange={(e) => onChange(p.id, { auto: e.currentTarget.checked })} />
-          Sincronizar al abrir la app
-        </label>
+        {canAutoSync(p) && (
+          <label className="inline check">
+            <input
+              type="checkbox"
+              checked={p.auto}
+              onChange={(e) => onChange(p.id, { auto: e.currentTarget.checked })}
+            />
+            Sincronizar al abrir la app
+          </label>
+        )}
         <select
           aria-label="Formato"
           value={p.format}

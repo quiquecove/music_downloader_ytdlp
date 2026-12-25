@@ -58,6 +58,9 @@ export function playlistId(url: string): string {
   if (yt) return `yt:${yt[1]}`;
   const streaming = u.match(/(spotify|tidal)(?:\.com)?[/:](?:.*[/:])?(playlist|album)[/:]([\w-]+)/i);
   if (streaming) return `${streaming[1].toLowerCase()}:${streaming[2].toLowerCase()}:${streaming[3]}`;
+  // En Qobuz el nombre puede ir entre el tipo y el id: /us-en/album/rumours-fleetwood-mac/0603497941032.
+  const qobuz = u.match(/^https?:\/\/(?:[\w-]+\.)?qobuz\.com\/(?:[\w-]+\/)??(playlist|album)s?\/(?:[^/?#]+\/)*([\w-]+)/i);
+  if (qobuz) return `qobuz:${qobuz[1].toLowerCase()}:${qobuz[2]}`;
   return u.replace(/#.*$/, "").replace(/\/+$/, "");
 }
 
@@ -126,7 +129,7 @@ export function follow(list: SavedPlaylist[], group: PreviewGroup, preview: Prev
       cookies: preview.cookies,
       organize: preview.organize,
       musicbrainz: preview.musicbrainz,
-      auto: true,
+      auto: canAutoSync(group),
       seen,
       review,
       lastIndex,
@@ -138,6 +141,9 @@ export function follow(list: SavedPlaylist[], group: PreviewGroup, preview: Prev
     },
   ];
 }
+
+/** Leer Qobuz abre una ventana: no se hace sola al abrir la app, solo al pulsar «Sincronizar». */
+export const canAutoSync = (p: { service?: Service }) => p.service !== "qobuz";
 
 export function markSeen(list: SavedPlaylist[], id: string, keys: string[]): SavedPlaylist[] {
   return list.map((p) =>
