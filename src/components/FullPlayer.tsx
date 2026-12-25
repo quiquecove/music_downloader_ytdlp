@@ -1,7 +1,9 @@
 import { CSSProperties, useEffect, useRef } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { coverSrc, formatTime, trackArtist } from "../library";
+import type { OwnPlaylists } from "../useOwnPlaylists";
 import type { Player } from "../usePlayer";
+import { FavoriteButton } from "./FavoriteButton";
 import { Icon } from "./Icon";
 import { Thumb } from "./Thumb";
 
@@ -9,11 +11,17 @@ const REPEAT_LABEL = { off: "Repetir: no", all: "Repetir: toda la cola", one: "R
 /** Canciones de "A continuación" que se ven al lado. */
 const UPCOMING = 8;
 
+interface Props {
+  player: Player;
+  own: OwnPlaylists;
+  onClose: () => void;
+}
+
 /**
  * Reproductor a pantalla completa: portada grande sobre su propio color difuminado, controles y
  * lo que viene después. Pone la ventana en pantalla completa y la deja como estaba al salir (Esc).
  */
-export function FullPlayer({ player: p, onClose }: { player: Player; onClose: () => void }) {
+export function FullPlayer({ player: p, own, onClose }: Props) {
   const wasFullscreen = useRef<boolean | null>(null);
 
   useEffect(() => {
@@ -64,7 +72,10 @@ export function FullPlayer({ player: p, onClose }: { player: Player; onClose: ()
         </div>
 
         <div className="full-info">
-          <h2 title={t.title}>{t.title}</h2>
+          <div className="full-title">
+            <h2 title={t.title}>{t.title}</h2>
+            <FavoriteButton track={t} own={own} size={24} />
+          </div>
           <p>{trackArtist(t)}</p>
           {(t.album || t.year) && <p className="full-album">{[t.album, t.year].filter(Boolean).join(" · ")}</p>}
           {status && <p className={p.error ? "player-error" : "full-album"}>{status}</p>}

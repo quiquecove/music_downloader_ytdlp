@@ -29,6 +29,7 @@ import {
   updateYtdlp,
   ytdlpVersion,
 } from "./downloads";
+import { useOwnPlaylists } from "./useOwnPlaylists";
 import { useTransfer } from "./useTransfer";
 import { describeSummary } from "./transfer";
 import { checkAppUpdate, installAppUpdate } from "./appUpdate";
@@ -79,6 +80,7 @@ import { PreviewCard } from "./components/PreviewCard";
 import { QueueList } from "./components/QueueList";
 import { SearchCard } from "./components/SearchCard";
 import { LibraryView } from "./components/LibraryView";
+import { PlaylistPicker } from "./components/PlaylistPicker";
 import { PlaylistsView } from "./components/PlaylistsView";
 import { PlayQueue } from "./components/PlayQueue";
 import { PlayerBar } from "./components/PlayerBar";
@@ -174,6 +176,7 @@ function App() {
   const libraryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const { alternatives, search: searchAlternatives, seed, choose, forget } = useAlternatives(cookies);
   const player = usePlayer();
+  const own = useOwnPlaylists();
   const mini = useMiniPlayer(player);
   const [playbackSettings, setPlaybackSettings] = useState(false);
   const [fullPlayer, setFullPlayer] = useState(false);
@@ -1211,6 +1214,7 @@ function App() {
               dir={libraryDir || outputDir}
               version={libraryVersion}
               player={player}
+              own={own}
               transfer={transfer}
               onChooseFolder={chooseLibraryFolder}
             />
@@ -1331,6 +1335,7 @@ function App() {
 
       <PlayerBar
         player={player}
+        own={own}
         queueOpen={view === "playing"}
         onToggleQueue={() => setView(view === "playing" ? lastView : "playing")}
         onFullScreen={() => setFullPlayer(true)}
@@ -1341,7 +1346,8 @@ function App() {
           setView("playing");
         }}
       />
-      {fullPlayer && <FullPlayer player={player} onClose={closeFullPlayer} />}
+      {fullPlayer && <FullPlayer player={player} own={own} onClose={closeFullPlayer} />}
+      {own.picking && <PlaylistPicker tracks={own.picking} own={own} />}
     </div>
   );
 }

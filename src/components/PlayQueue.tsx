@@ -1,6 +1,7 @@
-import { DragEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { coverSrc, formatTime, totalDuration, trackArtist } from "../library";
 import type { Player } from "../usePlayer";
+import { useReorder } from "../useReorder";
 import { Icon } from "./Icon";
 import { PlaybackSettings } from "./PlaybackSettings";
 import { Thumb } from "./Thumb";
@@ -13,8 +14,7 @@ interface Props {
 }
 
 export function PlayQueue({ player: p, showSettings, onToggleSettings }: Props) {
-  const [dragFrom, setDragFrom] = useState<number | null>(null);
-  const [dragOver, setDragOver] = useState<number | null>(null);
+  const reorder = useReorder(p.move);
   const currentRow = useRef<HTMLLIElement>(null);
   const upcoming = p.queue.slice(p.index + 1);
 
@@ -42,30 +42,6 @@ export function PlayQueue({ player: p, showSettings, onToggleSettings }: Props) 
         </p>
       </section>
     );
-  }
-
-  function onDragStart(e: DragEvent, i: number) {
-    setDragFrom(i);
-    e.dataTransfer.effectAllowed = "move";
-    // Firefox/WebKitGTK necesitan algún dato para empezar a arrastrar.
-    e.dataTransfer.setData("application/x-queue-index", String(i));
-  }
-
-  function onDragOver(e: DragEvent, i: number) {
-    if (dragFrom == null) return;
-    e.preventDefault();
-    e.stopPropagation();
-    e.dataTransfer.dropEffect = "move";
-    setDragOver(i);
-  }
-
-  function onDrop(e: DragEvent, i: number) {
-    if (dragFrom == null) return;
-    e.preventDefault();
-    e.stopPropagation();
-    p.move(dragFrom, i);
-    setDragFrom(null);
-    setDragOver(null);
   }
 
   return (
@@ -100,15 +76,8 @@ export function PlayQueue({ player: p, showSettings, onToggleSettings }: Props) 
             <li
               key={it.uid}
               ref={i === p.index ? currentRow : undefined}
-              className={`track-row ${state} ${dragOver === i && dragFrom !== i ? (dragFrom! < i ? "drop-after" : "drop-before") : ""} ${dragFrom === i ? "dragging" : ""}`}
-              draggable
-              onDragStart={(e) => onDragStart(e, i)}
-              onDragOver={(e) => onDragOver(e, i)}
-              onDrop={(e) => onDrop(e, i)}
-              onDragEnd={() => {
-                setDragFrom(null);
-                setDragOver(null);
-              }}
+              className={`track-row ${state} ${reorder.className(i)}`}
+              {...reorder.row(i)}
               onDoubleClick={() => p.jump(i)}
             >
               <span className="grip" aria-hidden="true">

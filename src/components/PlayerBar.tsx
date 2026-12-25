@@ -1,6 +1,8 @@
 import type { CSSProperties } from "react";
 import { coverSrc, formatTime, trackArtist } from "../library";
+import type { OwnPlaylists } from "../useOwnPlaylists";
 import type { Player } from "../usePlayer";
+import { FavoriteButton } from "./FavoriteButton";
 import { Icon } from "./Icon";
 import { Thumb } from "./Thumb";
 
@@ -8,6 +10,7 @@ const REPEAT_LABEL = { off: "Repetir: no", all: "Repetir: toda la cola", one: "R
 
 interface Props {
   player: Player;
+  own: OwnPlaylists;
   queueOpen: boolean;
   onToggleQueue: () => void;
   onFullScreen: () => void;
@@ -17,7 +20,7 @@ interface Props {
 }
 
 /** Barra fija abajo: canción actual, controles, progreso y volumen. */
-export function PlayerBar({ player: p, queueOpen, onToggleQueue, onFullScreen, miniOpen, onToggleMini, onSettings }: Props) {
+export function PlayerBar({ player: p, own, queueOpen, onToggleQueue, onFullScreen, miniOpen, onToggleMini, onSettings }: Props) {
   const t = p.current;
   if (!t) return null;
   const max = p.duration || t.duration || 0;
@@ -35,6 +38,7 @@ export function PlayerBar({ player: p, queueOpen, onToggleQueue, onFullScreen, m
             {status ?? [trackArtist(t), t.album].filter(Boolean).join(" · ")}
           </span>
         </div>
+        <FavoriteButton track={t} own={own} size={18} />
       </div>
 
       <div className="player-center">

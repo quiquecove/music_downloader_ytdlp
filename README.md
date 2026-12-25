@@ -92,6 +92,8 @@ similares) y se nombran "Artista - Título". Las playlists se guardan numeradas 
 - **Calidad de origen**: la vista previa muestra el códec y el bitrate reales y avisa si conviertes audio con pérdida a FLAC/ALAC/WAV.
 - **Vista previa**: playlists y lotes de enlaces muestran portada, artista y duración con una casilla por canción. Lo que ya tienes descargado aparece desmarcado.
 - **Pasar al móvil**: en «Biblioteca», copia playlists o discos a un USB, una tarjeta o una carpeta sincronizada (iCloud Drive, Google Drive, OneDrive, Syncthing). Por defecto se mantiene la calidad original, salvo los `.opus`, que se pasan a MP3 a 256 kbps porque muchos reproductores no los leen (se puede desactivar); para ahorrar espacio se puede convertir a AAC o MP3 a 256, 192 o 128 kbps, con etiquetas y una portada más pequeña, sin tocar la biblioteca. Lo que ya ocupa menos se copia sin convertir y nunca se sube el bitrate por encima de lo que aporta el original. Cada playlist va en su carpeta con una lista `.m3u8` que guarda el orden. La siguiente vez solo se pasa lo nuevo o lo que ha cambiado: el destino lleva un `.music-downloader.json` con lo que puso la app. Si cambias de formato, la copia anterior se sustituye; los archivos que no puso la app no se tocan, y lo que quites de la biblioteca no se borra del móvil.
+- **Playlists propias y favoritas**: en «Biblioteca» › «Mis playlists». El corazón de cada canción (también en el reproductor) la guarda en Favoritas, y «Añadir a una playlist» vale para una canción, un disco o una carpeta entera. Se reordenan arrastrando. No copian archivos: si una canción se mueve o se baja en otro formato, se vuelve a encontrar por título y artista. Al pasarlas al móvil, cada canción va una sola vez, en su carpeta de siempre, y la lista `.m3u8` queda en la raíz del destino.
+- **Listas para reproductores MP3** (HiFi Walker H2 y similares): el H2 solo lee las `.m3u`/`.m3u8` que están en la raíz de la tarjeta. Con esta opción de «Pasar al móvil», activada de serie, las listas de las playlists descargadas también se dejan ahí, y todas las de la raíz llevan solo rutas relativas con `\`, como las de foobar2000. Sin ella, las de la raíz usan `/` y el formato M3U extendido, mejor para un móvil.
 - **Cookies del navegador**: para contenido que pide sesión, como YouTube Music Premium.
 - **Historial**: buscador de lo descargado y aviso si vuelves a bajar algo.
 - **Pistas con error**: las que fallan salen aparte, arriba de «Descargas», agrupadas por playlist o álbum y con el motivo. Se reintentan o se quitan una a una o todas juntas. Al reintentar se usan las cookies del navegador elegido en ese momento. Si el enlace ya no sirve (borrado, privado, bloqueado en tu país…), «Buscar otra versión» busca la canción en YouTube Music y la descarga con el mismo número y en la misma carpeta; también puedes pegar otro enlace.
@@ -129,6 +131,9 @@ src/                   Frontend React
   streaming.ts         Playlists de Spotify/Tidal: tipos y llamadas al backend
   library.ts           Biblioteca: tipos, agrupar por disco/carpeta y llamadas al backend
   transfer.ts          Pasar al móvil: calidad, carpetas de destino y llamadas al backend
+  ownPlaylists.ts      Playlists propias y favoritas, sin efectos
+  useOwnPlaylists.ts   Hook de las playlists propias: guardarlas y elegir a cuál se añade
+  useReorder.ts        Reordenar una lista arrastrando
   useTransfer.ts       Hook de la copia al móvil: progreso, resultado y destino recordado
   player.ts            Cola de reproducción (aleatorio, repetir, reordenar), sin efectos
   usePlayer.ts         Hook del reproductor: <audio>, teclado y Media Session
