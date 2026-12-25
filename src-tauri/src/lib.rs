@@ -25,6 +25,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .register_asynchronous_uri_scheme_protocol("cover", library::cover_protocol)
         // El mini reproductor no tiene sentido sin la ventana principal (es la que suena):
         // si se cierra la principal, se cierra también y la app termina.

@@ -21,6 +21,7 @@ const PATHS = {
   pip: "M3 5h18v14H3V5Zm2 2v10h14V7H5Zm6 4h7v5h-7v-5Z",
   settings: "M4 6h9v2H4V6Zm13 0h3v2h-3V6Zm-3-2h2v6h-2V4ZM4 16h3v2H4v-2Zm7 0h9v2h-9v-2Zm-3-2h2v6H8v-6Z",
   lyrics: "M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-8l-5 4v-4H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm1 2v9h14V6H5Zm2 2h10v1.8H7V8Zm0 3.2h7V13H7v-1.8Z",
+  sleep: "M20.4 14.6A8.6 8.6 0 0 1 9.4 3.6a.6.6 0 0 0-.8-.7 9.6 9.6 0 1 0 12.5 12.5.6.6 0 0 0-.7-.8Z",
   refresh: "M17.6 6.4A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.8-4.2L13 11h7V4l-2.4 2.4Z",
 } as const;
 

@@ -5,6 +5,7 @@ import { loadShowLyrics, saveShowLyrics } from "../lyrics";
 import type { Player } from "../usePlayer";
 import { Icon } from "./Icon";
 import { LyricsPanel } from "./LyricsPanel";
+import { SleepButton } from "./SleepButton";
 import { Thumb } from "./Thumb";
 
 const REPEAT_LABEL = { off: "Repetir: no", all: "Repetir: toda la cola", one: "Repetir: esta canción" };
@@ -153,6 +154,7 @@ export function FullPlayer({ player: p, onClose }: { player: Player; onClose: ()
             onChange={(e) => p.setVolume(Number(e.currentTarget.value))}
             style={{ "--fill": `${(p.muted ? 0 : p.volume) * 100}%` } as CSSProperties}
           />
+          <SleepButton player={p} />
         </div>
       </div>
 

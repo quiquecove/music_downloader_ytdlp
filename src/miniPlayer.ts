@@ -148,8 +148,8 @@ export function useMiniPlayer(player: Player) {
   return { open, toggle: toggleMini };
 }
 
-/** Vuelve a la ventana principal (desde la mini). */
-async function showMain() {
+/** Vuelve a la ventana principal (desde la mini o con el atajo global). */
+export async function showMain() {
   const main = await WebviewWindow.getByLabel("main").catch(() => null);
   if (!main) return;
   await main.unminimize().catch(() => {});

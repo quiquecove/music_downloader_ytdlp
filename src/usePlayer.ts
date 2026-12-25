@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { Track, audioSrc, coverSrc, existingFiles, fallbackFile, readTracks, trackArtist } from "./library";
 import { PlayerSettings, gainFor, loadSettings, saveSettings, trackLoudness } from "./playerSettings";
+import { SleepTimer, sleepRemaining, sleepVolume } from "./sleepTimer";
 import {
   QueueState,
   advance,
@@ -78,21 +79,26 @@ export function usePlayer() {
   /** De dónde sacar canciones si la cola se acaba y está activado seguir con la biblioteca. */
   const librarySource = useRef<(() => Promise<Track[]>) | null>(null);
 
-  // Volumen final = el del usuario × el que iguala la sonoridad × el del fundido.
+  const [sleepTimer, setSleepTimer] = useState<SleepTimer | null>(null);
+  const sleepRef = useRef(sleepTimer);
+  sleepRef.current = sleepTimer;
+
+  // Volumen final = el del usuario × el que iguala la sonoridad × el del fundido × el del temporizador.
   const volumeRef = useRef(volume);
   volumeRef.current = volume;
   const gainNow = useRef(1);
   const fadeNow = useRef(1);
+  const sleepNow = useRef(1);
   const animations = useRef<Record<string, number>>({});
   const applyVolume = useCallback(() => {
-    audio.volume = Math.min(1, Math.max(0, volumeRef.current * gainNow.current * fadeNow.current));
+    audio.volume = Math.min(1, Math.max(0, volumeRef.current * gainNow.current * fadeNow.current * sleepNow.current));
   }, [audio]);
 
   /** Lleva `which` hasta `to` en `ms` (fundidos y cambios de ganancia). */
   const animate = useCallback(
-    (which: "gain" | "fade", to: number, ms: number) =>
+    (which: "gain" | "fade" | "sleep", to: number, ms: number) =>
       new Promise<void>((resolve) => {
-        const ref = which === "gain" ? gainNow : fadeNow;
+        const ref = { gain: gainNow, fade: fadeNow, sleep: sleepNow }[which];
         cancelAnimationFrame(animations.current[which]);
         const from = ref.current;
         const t0 = performance.now();
@@ -274,7 +280,18 @@ export function usePlayer() {
     const onDuration = () => {
       if (Number.isFinite(audio.duration)) setDuration(audio.duration);
     };
-    const onEnded = () => goNext(true);
+    const onEnded = () => {
+      if (sleepRef.current?.kind !== "track") return goNext(true);
+      // Temporizador "al acabar la canción": se para con la siguiente ya preparada.
+      setSleepTimer(null);
+      wantPlay.current = false;
+      const before = queueRef.current;
+      const { state, ended } = advance(before, true);
+      const next = ended ? { ...before, index: 0 } : state;
+      if (next.items[next.index]?.uid === before.items[before.index]?.uid) audio.currentTime = 0;
+      localStorage.setItem(POSITION_KEY, "0");
+      setQueue(next);
+    };
     const onError = () => {
       const q = queueRef.current;
       const track = q.items[q.index]?.track;
@@ -336,6 +353,36 @@ export function usePlayer() {
     }
   }, [audio, start, animate]);
 
+  // Temporizador por tiempo: baja el volumen poco a poco y pausa. Se mira también con cada avance del
+  // audio, porque con la ventana oculta el sistema puede retrasar los intervalos.
+  useEffect(() => {
+    if (sleepTimer?.kind !== "time") {
+      if (sleepNow.current < 1) animate("sleep", 1, FADE_IN);
+      return;
+    }
+    const check = () => {
+      const remaining = sleepRemaining(sleepTimer) ?? 0;
+      cancelAnimationFrame(animations.current.sleep);
+      sleepNow.current = sleepVolume(remaining);
+      if (remaining === 0) {
+        wantPlay.current = false;
+        localStorage.setItem(POSITION_KEY, String(Math.floor(audio.currentTime)));
+        audio.pause();
+        // Ya en pausa: el volumen queda listo para la próxima vez.
+        sleepNow.current = 1;
+        setSleepTimer(null);
+      }
+      applyVolume();
+    };
+    check();
+    const id = setInterval(check, 250);
+    audio.addEventListener("timeupdate", check);
+    return () => {
+      clearInterval(id);
+      audio.removeEventListener("timeupdate", check);
+    };
+  }, [sleepTimer, audio, animate, applyVolume]);
+
   const prev = useCallback(() => {
     if (audio.currentTime > RESTART_AFTER) {
       audio.currentTime = 0;
@@ -365,6 +412,8 @@ export function usePlayer() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== "Space" || e.repeat || isTyping(e.target)) return;
+      // Con modificadores es otro atajo (p. ej. el global de pausa).
+      if (e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
       if (!queueRef.current.items.length) return;
       e.preventDefault();
       toggle();
@@ -459,6 +508,9 @@ export function usePlayer() {
     remove: (uid: number) => setQueue((q) => remove(q, uid)),
     move: (from: number, to: number) => setQueue((q) => move(q, from, to)),
     clear: () => setQueue(clear),
+    /** Temporizador de apagado (null = quitado). */
+    sleepTimer,
+    setSleepTimer,
     settings,
     setSettings: (patch: Partial<PlayerSettings>) => setSettingsState((s) => ({ ...s, ...patch })),
     /** Sonoridad de la canción actual (LUFS), si ya se ha medido. */
