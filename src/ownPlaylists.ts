@@ -64,23 +64,39 @@ export function moveSong(lists: OwnPlaylist[], id: string, path: string, target:
   });
 }
 
+/** Pone `kept` donde estuviera `path`, en todas las listas. Si ya estaba, solo se quita la otra. */
+export const replaceSong = (lists: OwnPlaylist[], path: string, kept: Track): OwnPlaylist[] =>
+  lists.map((p) => {
+    if (path === kept.path || !p.songs.some((s) => s.path === path)) return p;
+    const has = p.songs.some((s) => s.path === kept.path);
+    return { ...p, songs: p.songs.flatMap((s) => (s.path !== path ? [s] : has ? [] : [toRef(kept)])) };
+  });
+
 const words = (s: SongRef | Track) => `${s.title}|${s.artist ?? ""}`.toLowerCase().replace(/\s+/g, " ").trim();
 
 /**
  * Canciones que han cambiado de archivo (movidas, o bajadas en otro formato): se buscan en la
  * biblioteca por título y artista. Si hay varias iguales no se adivina, y las que no aparecen se
- * conservan por si vuelven (p. ej. un disco externo). Devuelve la misma lista si nada cambia.
+ * conservan por si vuelven (p. ej. un disco externo). De las que siguen en su sitio se guardan el
+ * título y el artista de ahora, por si se han editado. Devuelve la misma lista si nada cambia.
  */
 export function relink(lists: OwnPlaylist[], tracks: Track[]): OwnPlaylist[] {
-  const paths = new Set(tracks.map((t) => t.path));
-  if (lists.every((p) => p.songs.every((s) => paths.has(s.path)))) return lists;
+  const byPath = new Map(tracks.map((t) => [t.path, t]));
+  const same = (s: SongRef, t = byPath.get(s.path)) => t && t.title === s.title && t.artist === s.artist;
+  if (lists.every((p) => p.songs.every((s) => same(s)))) return lists;
   const byWords = new Map<string, Track | null>();
   for (const t of tracks) byWords.set(words(t), byWords.has(words(t)) ? null : t);
   let changed = false;
   const next = lists.map((p) => {
     const used = new Set(p.songs.map((s) => s.path));
     const songs = p.songs.map((s) => {
-      const found = paths.has(s.path) ? null : byWords.get(words(s));
+      const here = byPath.get(s.path);
+      if (here) {
+        if (same(s, here)) return s;
+        changed = true;
+        return toRef(here);
+      }
+      const found = byWords.get(words(s));
       if (!found || used.has(found.path)) return s;
       used.add(found.path);
       changed = true;

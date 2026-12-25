@@ -34,6 +34,16 @@ export const cachedLibrary = (dir: string) => invoke<Track[]>("library_cached", 
 /** ¿La misma lista? Basta con ruta y fecha: al cambiar las etiquetas cambia la fecha del archivo. */
 export const sameTracks = (a: Track[], b: Track[]) =>
   a.length === b.length && a.every((t, i) => t.path === b[i].path && t.modified === b[i].modified);
+/** Canciones editadas (la nueva) o quitadas (null) en la app, por ruta. */
+export type LibraryEdits = ReadonlyMap<string, Track | null>;
+/** Pone al día una lista leída antes, o a la vez, que esas ediciones. */
+export const applyEdits = (tracks: Track[], edits: LibraryEdits): Track[] =>
+  edits.size === 0
+    ? tracks
+    : tracks.flatMap((t) => {
+        const edited = edits.get(t.path);
+        return edited === undefined ? [t] : edited === null ? [] : [edited];
+      });
 export const readTracks = (paths: string[]) => invoke<Track[]>("library_tracks", { paths });
 /** De estas rutas, las que siguen en el disco (sin leer sus etiquetas). */
 export const existingFiles = (paths: string[]) => invoke<string[]>("library_existing", { paths });

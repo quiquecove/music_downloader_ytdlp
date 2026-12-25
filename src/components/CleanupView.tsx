@@ -24,7 +24,8 @@ interface Props {
   player: Player;
   onEdit: (track: Track) => void;
   onChanged: (track: Track) => void;
-  onTrashed: (path: string) => void;
+  /** `kept` es la copia que se queda, para que ocupe su sitio en las playlists propias. */
+  onTrashed: (path: string, kept?: Track) => void;
   onBack: () => void;
 }
 
@@ -78,13 +79,13 @@ export function CleanupView({ tracks, player, onEdit, onChanged, onTrashed, onBa
     saveIgnored(keys);
   }
 
-  async function trash(list: Track[]) {
+  async function trash(list: Track[], kept?: Track) {
     setBusy(true);
     setError(null);
     try {
       for (const t of list) {
         await trashTrack(t.path);
-        onTrashed(t.path);
+        onTrashed(t.path, kept);
       }
     } catch (err) {
       setError(String(err));
@@ -164,7 +165,7 @@ export function CleanupView({ tracks, player, onEdit, onChanged, onTrashed, onBa
         <>
           <p className="hint">
             Mismo título y artista, y casi la misma duración. Lo que quites va a la papelera. Si está en la carpeta de
-            una playlist, deja de salir en ella.
+            una playlist descargada, deja de salir en ella; en «Mis playlists» ocupa su sitio la que conserves.
           </p>
           {groups.length === 0 && <p className="empty">No hay canciones repetidas.</p>}
           {groups.slice(0, limit).map((g) => (
@@ -244,7 +245,7 @@ interface GroupProps {
   player: Player;
   busy: boolean;
   onEdit: (track: Track) => void;
-  onTrash: (tracks: Track[]) => void;
+  onTrash: (tracks: Track[], kept?: Track) => void;
   onIgnore: () => void;
 }
 
@@ -263,7 +264,7 @@ function Group({ group: g, player, busy, onEdit, onTrash, onIgnore }: GroupProps
             detail={[t.album, folderName(t), extension(t.path), t.bitrate && `${t.bitrate} kbps`]
               .filter(Boolean)
               .join(" · ")}
-            onTrash={busy ? undefined : () => onTrash([t])}
+            onTrash={busy ? undefined : () => onTrash([t], g.tracks.find((x) => x !== t))}
           />
         ))}
       </ul>
@@ -271,7 +272,7 @@ function Group({ group: g, player, busy, onEdit, onTrash, onIgnore }: GroupProps
         <button type="button" className="link" disabled={busy} onClick={onIgnore}>
           No son repetidas
         </button>
-        <button type="button" className="secondary" disabled={busy} onClick={() => onTrash(others)}>
+        <button type="button" className="secondary" disabled={busy} onClick={() => onTrash(others, best)}>
           Quedarme solo con la sugerida
         </button>
       </div>

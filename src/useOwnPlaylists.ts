@@ -8,6 +8,7 @@ import {
   moveSong,
   relink,
   removeSong,
+  replaceSong,
   saveOwnPlaylists,
 } from "./ownPlaylists";
 
@@ -43,6 +44,8 @@ export function useOwnPlaylists() {
     addSongs: (id: string, tracks: Track[]) => setLists((l) => addSongs(l, id, tracks)),
     removeSong: (id: string, path: string) => setLists((l) => removeSong(l, id, path)),
     moveSong: (id: string, path: string, target: string) => setLists((l) => moveSong(l, id, path, target)),
+    /** `path` ya no está: en su sitio queda `kept`, otra copia de la misma canción. */
+    replaceSong: (path: string, kept: Track) => setLists((l) => replaceSong(l, path, kept)),
     relink: useCallback((tracks: Track[]) => setLists((l) => relink(l, tracks)), []),
   };
 }

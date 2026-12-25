@@ -3,6 +3,7 @@ import {
   Collection,
   Track,
   albums,
+  applyEdits,
   cachedLibrary,
   compareText,
   coverSrc,
@@ -70,6 +71,8 @@ export function LibraryView({ dir, version, player, own, transfer, onChooseFolde
   const [reload, setReload] = useState({ force: false });
   const lastReload = useRef(reload);
   const lastScan = useRef(0);
+  /** Lo editado o quitado desde que empezó la última lectura, que puede traerlo como estaba antes. */
+  const edits = useRef(new Map<string, Track | null>());
   const [newName, setNewName] = useState("");
 
   useEffect(() => localStorage.setItem("libraryMode", mode), [mode]);
@@ -81,7 +84,9 @@ export function LibraryView({ dir, version, player, own, transfer, onChooseFolde
     // `force` vale solo para la lectura que lo pidió, no para las siguientes (otra carpeta, descargas…).
     const force = reload !== lastReload.current && reload.force;
     lastReload.current = reload;
-    const show = (list: Track[], replace: boolean) => {
+    edits.current.clear();
+    const show = (read: Track[], replace: boolean) => {
+      const list = applyEdits(read, edits.current);
       lastSeen = { dir, tracks: list };
       setTracks((prev) => (!replace && prev && sameTracks(prev, list) ? prev : list));
     };
@@ -156,12 +161,20 @@ export function LibraryView({ dir, version, player, own, transfer, onChooseFolde
   const all = tracks ?? [];
 
   // Se cambia solo esa canción en la lista: no hace falta volver a leer la carpeta.
+  const edited = (path: string, track: Track | null) => {
+    edits.current.set(path, track);
+    const change = new Map([[path, track]]);
+    if (lastSeen?.dir === dir) lastSeen = { dir, tracks: applyEdits(lastSeen.tracks, change) };
+    setTracks((list) => list && applyEdits(list, change));
+  };
+  // Las playlists propias se enteran del título nuevo con `relink`, como de cualquier otro cambio.
   const changed = (track: Track) => {
-    setTracks((list) => list && list.map((t) => (t.path === track.path ? track : t)));
+    edited(track.path, track);
     player.update(track);
   };
-  const trashed = (path: string) => {
-    setTracks((list) => list && list.filter((t) => t.path !== path));
+  const trashed = (path: string, kept?: Track) => {
+    if (kept) own.replaceSong(path, kept);
+    edited(path, null);
     player.removePath(path);
   };
   const editor = editing && (
