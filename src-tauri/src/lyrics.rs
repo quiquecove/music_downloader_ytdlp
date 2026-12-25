@@ -489,4 +489,32 @@ mod tests {
             "https://lrclib.net/api/search?track_name=M%C3%ADa%20%26%20t%C3%BA&artist_name=AC%2FDC"
         );
     }
+
+    #[test]
+    #[ignore = "necesita conexión"]
+    fn finds_real_lyrics() {
+        let cases = [
+            ("Bohemian Rhapsody (Official Video)", "Queen", 355.0),
+            ("Tusa", "KAROL G, Nicki Minaj", 201.0),
+            (
+                "Under Pressure (Remastered 2011)",
+                "Queen & David Bowie",
+                248.0,
+            ),
+            ("La Flaca", "Jarabe de Palo", 262.0),
+        ];
+        let missing: Vec<_> = cases
+            .iter()
+            .filter(|(title, artist, duration)| {
+                let found = lookup(&query(title, artist, *duration));
+                !found.is_ok_and(|l| l.synced.as_deref().is_some_and(has_times))
+            })
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
+        let none = lookup(&query("Zxqwv no existe", "Nadie Zxqwv", 100.0)).unwrap();
+        assert_eq!(none, Lyrics::default());
+        let mut exact = query("Bohemian Rhapsody", "Queen", 355.0);
+        exact.album = Some("A Night at the Opera".into());
+        assert!(lookup(&exact).unwrap().synced.is_some());
+    }
 }
