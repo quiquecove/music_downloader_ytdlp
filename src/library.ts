@@ -54,6 +54,8 @@ export function formatTime(seconds: number | null | undefined) {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
+export const songCount = (n: number) => `${n} ${n === 1 ? "canción" : "canciones"}`;
+
 export function totalDuration(tracks: Track[]) {
   const total = tracks.reduce((sum, t) => sum + (t.duration ?? 0), 0);
   const min = Math.round(total / 60);

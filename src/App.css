@@ -1396,6 +1396,85 @@ button.inline-link {
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 
+/* El corazón solo se ve siempre en las favoritas; en el resto, al pasar por la fila. */
+.track-row .favorite:not(.on) {
+  opacity: 0;
+}
+
+.track-row:hover .favorite,
+.track-row:focus-within .favorite {
+  opacity: 1;
+}
+
+.picker {
+  width: min(420px, calc(100vw - 32px));
+  max-height: min(560px, calc(100vh - 64px));
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+  color: inherit;
+}
+
+.picker::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.picker-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.picker ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.picker li button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-weight: 500;
+  text-align: left;
+}
+
+.picker li button:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.picker li .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker li .meta {
+  flex-shrink: 0;
+}
+
+.full-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.full-title h2 {
+  min-width: 0;
+}
+
 .segmented {
   display: flex;
   border: 1px solid var(--border);
