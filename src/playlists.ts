@@ -1,6 +1,7 @@
 import { isVideo } from "./downloads.ts";
 import type { AudioFormat, Download } from "./downloads";
 import type { HistoryEntry } from "./history";
+import type { LinkedFolder } from "./linkFolder";
 import type { Preview, PreviewGroup, PreviewItem } from "./preview";
 import type { Service } from "./streaming";
 
@@ -18,6 +19,10 @@ export interface SavedPlaylist {
   outputDir: string;
   cookies: string;
   organize: boolean;
+  /** `outputDir` ya es la carpeta de la playlist (se enlazó una que ya existía). */
+  ownDir?: boolean;
+  /** false = los archivos de la carpeta enlazada no llevan número. */
+  numbered?: boolean;
   musicbrainz: boolean;
   /** Sincronizar sola al abrir la app. */
   auto: boolean;
@@ -90,7 +95,8 @@ const isUnavailable = (item: PreviewItem) =>
 const union = (a: string[], b: string[]) => [...new Set([...a, ...b])];
 
 /** Una canción de Spotify/Tidal que no se ha podido elegir sola y no se va a descargar todavía. */
-const needsReview = (i: PreviewItem) => !!i.streaming && !i.checked && !i.downloaded && i.streaming.state !== "found";
+export const needsReview = (i: PreviewItem) =>
+  !!i.streaming && !i.checked && !i.downloaded && !i.inFolder && i.streaming.state !== "found";
 
 /** Lo que queda por revisar se guarda sin búsquedas a medias: se repetirán al sincronizar. */
 const toReview = (i: PreviewItem): PreviewItem =>
@@ -110,9 +116,21 @@ export function follow(list: SavedPlaylist[], group: PreviewGroup, preview: Prev
     ...(old?.review ?? []).filter((i) => !keys.has(trackKey(i))),
     ...group.items.filter(needsReview).map(toReview),
   ];
-  const lastIndex = Math.max(old?.lastIndex ?? 0, ...group.items.map((i) => i.index ?? 0));
+  const { linked } = group;
+  // Recién enlazada (no al revisar una que ya lo estaba): la numeración es la de la carpeta.
+  const lastIndex =
+    linked?.last != null && !group.album
+      ? linked.last
+      : Math.max(old?.lastIndex ?? 0, ...group.items.map((i) => i.index ?? 0));
+  const folder = linked && {
+    outputDir: linked.dir,
+    ownDir: true,
+    organize: linked.organize,
+    numbered: linked.numbered,
+    ...(linked.format && { format: linked.format }),
+  };
   if (old) {
-    return list.map((p) => (p === old ? { ...p, seen: union(p.seen, seen), review, lastIndex } : p));
+    return list.map((p) => (p === old ? { ...p, ...folder, seen: union(p.seen, seen), review, lastIndex } : p));
   }
   return [
     ...list,
@@ -138,9 +156,25 @@ export function follow(list: SavedPlaylist[], group: PreviewGroup, preview: Prev
       added: 0,
       note: group.note ?? null,
       error: null,
+      ...folder,
     },
   ];
 }
+
+/** La playlist guardada que baja a esta carpeta, si la hay. */
+export function playlistInFolder(list: SavedPlaylist[], dir: string): SavedPlaylist | undefined {
+  const norm = (path: string) => path.replace(/[\\/]+/g, "/").replace(/\/$/, "").normalize("NFC");
+  return list.find((p) => {
+    if (p.organize) return false;
+    return norm(p.ownDir ? p.outputDir : `${p.outputDir}/${p.folder ?? ""}`) === norm(dir);
+  });
+}
+
+/** Una playlist guardada que ya tiene su carpeta, para seguir usándola en la vista previa. */
+export const savedFolder = (p: SavedPlaylist): LinkedFolder | undefined =>
+  p.ownDir
+    ? { dir: p.outputDir, format: p.format, organize: p.organize, numbered: p.numbered !== false, last: null }
+    : undefined;
 
 /** Leer Qobuz abre una ventana: no se hace sola al abrir la app, solo al pulsar «Sincronizar». */
 export const canAutoSync = (p: { service?: Service }) => p.service !== "qobuz";
@@ -198,7 +232,7 @@ export function planSync(
       continue;
     }
     // En un álbum manda el número de pista; en una playlist se sigue la numeración de los archivos.
-    const index = old ? old.index : p.album ? item.index : ++lastIndex;
+    const index = old ? old.index : p.album ? item.index : p.numbered === false ? null : ++lastIndex;
     fresh.push({ ...item, index, downloaded: null, checked: !item.streaming });
   }
   return {

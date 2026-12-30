@@ -13,6 +13,7 @@ import {
   toggleOfficial,
   updateItem,
 } from "../preview";
+import { folderName, inFolderCount } from "../linkFolder";
 import { songText } from "../findSong";
 import { SERVICE_NAME, StreamingMatch } from "../streaming";
 import { streamingSections, unresolvedItems } from "../unresolved";
@@ -27,18 +28,24 @@ interface Props {
   onConfirm: () => void;
   /** Busca entre los vídeos las canciones de Spotify/Tidal no encontradas. */
   onSearchVideos: (groupKey: string, indexes: number[]) => void;
+  /** Elegir una carpeta que ya tiene canciones de esa playlist. */
+  onLinkFolder: (groupKey: string) => void;
   onDiscard: () => void;
 }
 
 /** Vista previa antes de descargar: portada, duración y una casilla por canción. */
-export function PreviewCard({ preview, avoidOpus, onChange, onConfirm, onSearchVideos, onDiscard }: Props) {
+export function PreviewCard({ preview, avoidOpus, onChange, onConfirm, onSearchVideos, onLinkFolder, onDiscard }: Props) {
   const total = checkedCount(preview);
-  const saving = preview.groups.some((g) => g.follow && !g.saved);
+  const saving = preview.groups.some((g) => g.follow && (!g.saved || g.linked?.last != null));
   const left = preview.groups.map((g) => ({ n: unresolvedItems(g).length, saved: !!(g.follow && g.url) }));
   const toFailed = left.reduce((n, g) => n + (g.saved ? 0 : g.n), 0);
   const toPlaylists = left.reduce((n, g) => n + (g.saved ? g.n : 0), 0);
   const lossy = losslessFromLossy(preview);
-  const formatLabel = FORMATS.find((f) => f.value === preview.format)?.label;
+  // Una carpeta enlazada sigue con su formato, no con el elegido.
+  const formats = new Set(preview.groups.map((g) => g.linked?.format ?? preview.format));
+  const formatLabel = FORMATS.filter((f) => formats.has(f.value))
+    .map((f) => f.label)
+    .join(" / ");
 
   return (
     <div className="card preview">
@@ -52,6 +59,7 @@ export function PreviewCard({ preview, avoidOpus, onChange, onConfirm, onSearchV
           onSearchVideos={(indexes) => onSearchVideos(g.key, indexes)}
           onToggle={(checked, i) => onChange(setChecked(preview, g.key, checked, i))}
           onOfficial={(i) => onChange(updateItem(preview, g.key, i, toggleOfficial))}
+          onLinkFolder={() => onLinkFolder(g.key)}
           onFollow={(f) => onChange(setFollow(preview, g.key, f))}
           onMatch={(i, m) => onChange(updateItem(preview, g.key, i, (it) => setStreamingMatch(it, m)))}
         />
@@ -109,29 +117,66 @@ interface GroupProps {
   onToggle: (checked: boolean, index?: number | number[]) => void;
   onOfficial: (index: number) => void;
   onFollow: (follow: boolean) => void;
+  onLinkFolder: () => void;
   onMatch: (index: number, match: StreamingMatch) => void;
 }
 
 /** Guardar la playlist para bajar más adelante solo las canciones nuevas. */
-function Follow({ group, onFollow }: { group: PreviewGroup; onFollow: (follow: boolean) => void }) {
+function Follow({ group, onFollow, onLinkFolder }: Pick<GroupProps, "group" | "onFollow" | "onLinkFolder">) {
   if (group.kind !== "playlist" || !group.url) return null;
-  if (group.saved) return <p className="hint">Guardada en «Playlists».</p>;
+  const { linked } = group;
+  // Al revisar una playlist que ya tiene su carpeta no hay nada que elegir.
+  if (linked && linked.last == null) return <p className="hint">Guardada en «Playlists».</p>;
+  if (linked) {
+    const owned = inFolderCount(group);
+    return (
+      <div className="linked-folder">
+        <p className="hint" title={linked.dir}>
+          {owned > 0
+            ? `En la carpeta «${folderName(linked.dir)}» ya tienes ${owned} de ${group.items.length}. Lo nuevo se guardará ahí${linked.format ? `, en ${formatShort(linked.format)}` : ""}, y la playlist quedará en «Playlists» para bajar solo lo que se añada.`
+            : `Ninguna canción de la playlist está en la carpeta «${folderName(linked.dir)}». Comprueba que es la correcta.`}
+        </p>
+        <button type="button" className="link" onClick={onLinkFolder}>
+          Elegir otra carpeta
+        </button>
+      </div>
+    );
+  }
   return (
-    <label className="inline check follow">
-      <input type="checkbox" checked={!!group.follow} onChange={(e) => onFollow(e.currentTarget.checked)} />
-      Guardar la playlist y bajar después solo las canciones nuevas
-    </label>
+    <div className="linked-folder">
+      {group.saved ? (
+        <p className="hint">Guardada en «Playlists».</p>
+      ) : (
+        <label className="inline check follow">
+          <input type="checkbox" checked={!!group.follow} onChange={(e) => onFollow(e.currentTarget.checked)} />
+          Guardar la playlist y bajar después solo las canciones nuevas
+        </label>
+      )}
+      <button type="button" className="link" onClick={onLinkFolder}>
+        Ya tengo canciones en una carpeta
+      </button>
+    </div>
   );
 }
 
-function Group({ group, sourceOf, organize, cookies, onSearchVideos, onToggle, onOfficial, onFollow, onMatch }: GroupProps) {
+/** El archivo de la carpeta enlazada en el que ya está la canción. */
+function InFolder({ item }: { item: PreviewItem }) {
+  if (!item.inFolder || item.checked) return null;
+  return (
+    <span className="tag" title={item.inFolder}>
+      Ya está en la carpeta
+    </span>
+  );
+}
+
+function Group({ group, sourceOf, organize, cookies, onSearchVideos, onToggle, onOfficial, onFollow, onLinkFolder, onMatch }: GroupProps) {
   const checked = group.items.filter((i) => i.checked).length;
   const downloaded = group.items.filter((i) => i.downloaded).length;
   const duration = group.items.reduce((s, i) => s + (i.duration ?? 0), 0);
   const selectable = group.items.filter((i) => i.url).length;
 
   if (group.service) {
-    const searching = group.items.filter((i) => i.streaming?.state === "searching").length;
+    const searching = group.items.filter((i) => i.streaming?.state === "searching" && !i.inFolder).length;
     const { missing, doubtful, rest } = streamingSections(group.items);
     const rows = (indexes: number[]) => (
       <ul>
@@ -156,7 +201,7 @@ function Group({ group, sourceOf, organize, cookies, onSearchVideos, onToggle, o
             <span className="meta">
               {SERVICE_NAME[group.service]} · {group.items.length} {group.items.length === 1 ? "canción" : "canciones"}
               {duration > 0 && ` · ${formatEta(duration)}`}
-              {group.folder && ` · ${organize ? "en carpetas Artista/Álbum" : `carpeta «${group.folder}»`}`}
+              {group.folder && !group.linked && ` · ${organize ? "en carpetas Artista/Álbum" : `carpeta «${group.folder}»`}`}
             </span>
             <span className="meta">
               {searching > 0
@@ -169,7 +214,9 @@ function Group({ group, sourceOf, organize, cookies, onSearchVideos, onToggle, o
                     ]
                       .filter(Boolean)
                       .join(" · ")
-                  : "Todas encontradas en YouTube Music"}
+                  : inFolderCount(group) > 0
+                    ? "El resto, encontradas en YouTube Music"
+                    : "Todas encontradas en YouTube Music"}
             </span>
           </div>
           {group.items.length > 1 && (
@@ -183,7 +230,7 @@ function Group({ group, sourceOf, organize, cookies, onSearchVideos, onToggle, o
             </div>
           )}
         </div>
-        <Follow group={group} onFollow={onFollow} />
+        <Follow group={group} onFollow={onFollow} onLinkFolder={onLinkFolder} />
         {group.note && <p className="hint notice">{group.note}</p>}
         <div className="preview-list streaming-list">
           {missing.length > 0 && (
@@ -264,13 +311,14 @@ function Group({ group, sourceOf, organize, cookies, onSearchVideos, onToggle, o
         <div className="item-title">
           <strong>{group.title ?? "Playlist"}</strong>
           <span className="meta">
-            {group.items.length} canciones{duration > 0 && ` · ${formatEta(duration)}`} ·{" "}
-            {organize
-              ? group.album
-                ? `en Artista/«${group.folder}»`
-                : "en carpetas Artista/Álbum"
-              : `carpeta «${group.folder}»`}
-            {downloaded > 0 && ` · ${downloaded} ya descargadas`}
+            {group.items.length} canciones{duration > 0 && ` · ${formatEta(duration)}`}
+            {!group.linked &&
+              (organize
+                ? group.album
+                  ? ` · en Artista/«${group.folder}»`
+                  : " · en carpetas Artista/Álbum"
+                : ` · carpeta «${group.folder}»`)}
+            {downloaded > 0 && !group.linked && ` · ${downloaded} ya descargadas`}
           </span>
         </div>
         <div className="select-all">
@@ -287,7 +335,7 @@ function Group({ group, sourceOf, organize, cookies, onSearchVideos, onToggle, o
           </button>
         </div>
       </div>
-      <Follow group={group} onFollow={onFollow} />
+      <Follow group={group} onFollow={onFollow} onLinkFolder={onLinkFolder} />
       <ul className="preview-list">
         {group.items.map((item, i) => (
           <li key={`${item.url}|${i}`}>
@@ -297,10 +345,14 @@ function Group({ group, sourceOf, organize, cookies, onSearchVideos, onToggle, o
               <Thumb src={item.thumbnail} size={36} />
               <span className="item-title">
                 <span className="title">{item.title ?? item.url}</span>
-                {(item.artist || item.downloaded) && (
+                {(item.artist || item.downloaded || item.inFolder) && (
                   <span className="meta">
                     {item.artist}
-                    {item.downloaded && <Downloaded date={item.downloaded.date} format={item.downloaded.format} />}
+                    {item.inFolder ? (
+                      <InFolder item={item} />
+                    ) : (
+                      item.downloaded && <Downloaded date={item.downloaded.date} format={item.downloaded.format} />
+                    )}
                   </span>
                 )}
               </span>
@@ -338,7 +390,9 @@ function StreamingRow({
 }) {
   const m = item.streaming!;
   const [open, setOpen] = useState(false);
-  const chosen = m.chosen;
+  /** Está en la carpeta enlazada: no hace falta versión de YouTube, salvo que se elija a mano. */
+  const owned = !!item.inFolder && !item.checked;
+  const chosen = owned ? null : m.chosen;
 
   function choose(entry: PlaylistEntry) {
     onMatch({ ...m, state: "manual", chosen: entry });
@@ -360,22 +414,26 @@ function StreamingRow({
           <span className="title">{item.title}</span>
           <span className="meta">
             {item.artist}
-            {item.downloaded && <Downloaded date={item.downloaded.date} format={item.downloaded.format} />}
+            {item.inFolder ? (
+              <InFolder item={item} />
+            ) : (
+              item.downloaded && <Downloaded date={item.downloaded.date} format={item.downloaded.format} />
+            )}
           </span>
         </span>
         <span className="meta duration">{formatEta(item.duration)}</span>
       </label>
       <div className="match">
         <span className="match-text">
-          {MATCH_LABEL[m.state] && <span className="match-state">{MATCH_LABEL[m.state]}</span>}
+          {!owned && MATCH_LABEL[m.state] && <span className="match-state">{MATCH_LABEL[m.state]}</span>}
           {chosen && (
             <span className="title" title={chosen.url}>
               {entrySummary(chosen, item.duration)}
             </span>
           )}
-          {m.state === "error" && m.error && <span className="title">{m.error}</span>}
+          {!owned && m.state === "error" && m.error && <span className="title">{m.error}</span>}
         </span>
-        {m.state !== "searching" && (
+        {(owned || m.state !== "searching") && (
           <button type="button" className="link" onClick={() => setOpen(!open)} aria-expanded={open}>
             {open ? "Cerrar" : chosen ? "Cambiar" : "Buscar a mano"}
           </button>

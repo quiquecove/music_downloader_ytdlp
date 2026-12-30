@@ -96,6 +96,8 @@ export interface Download {
   outputDir: string;
   /** Nombre de la playlist: las canciones se guardan en una subcarpeta con ese nombre. */
   playlist: string | null;
+  /** `outputDir` ya es la carpeta de la playlist: no se crea una subcarpeta. */
+  ownDir?: boolean;
   /** Posición en la playlist, para numerar los archivos. */
   index: number | null;
   /** La playlist es un álbum: los archivos se nombran solo "NN - Título". */
@@ -142,7 +144,8 @@ export function startDownload(d: Download, avoidOpus: boolean, onEvent: (e: Down
     format: d.format === "best" && avoidOpus ? "compatible" : d.format,
     target: {
       outputDir: d.outputDir,
-      subfolder: d.playlist,
+      // Al ordenar por artista no crea carpeta: solo da nombre al álbum que no lo tenga.
+      subfolder: d.ownDir && !d.organize ? null : d.playlist,
       index: d.index,
       album: d.album,
       organize: d.organize ?? false,
@@ -212,6 +215,7 @@ export function newDownload(
       Pick<
         Download,
         | "playlist"
+        | "ownDir"
         | "index"
         | "title"
         | "album"

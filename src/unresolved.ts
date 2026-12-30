@@ -18,7 +18,8 @@ export function streamingSections(items: PreviewItem[]): StreamingSections {
   const sections: StreamingSections = { missing: [], doubtful: [], rest: [] };
   items.forEach((item, i) => {
     const state = item.streaming?.state;
-    if (state === "none" || state === "error") sections.missing.push(i);
+    if (item.inFolder) sections.rest.push(i);
+    else if (state === "none" || state === "error") sections.missing.push(i);
     else if (state === "doubtful") sections.doubtful.push(i);
     else sections.rest.push(i);
   });
@@ -29,7 +30,10 @@ export function streamingSections(items: PreviewItem[]): StreamingSections {
 export function unresolvedItems(group: PreviewGroup): PreviewItem[] {
   return group.items.filter(
     (i) =>
-      !i.checked && !i.downloaded && ["none", "error", "doubtful", "searching"].includes(i.streaming?.state ?? ""),
+      !i.checked &&
+      !i.downloaded &&
+      !i.inFolder &&
+      ["none", "error", "doubtful", "searching"].includes(i.streaming?.state ?? ""),
   );
 }
 

@@ -1,6 +1,10 @@
-import { AudioFormat, PlaylistEntry, Resolved, SourceAudio, playlistFolder } from "./downloads";
-import { HistoryEntry, findByUrl, mediaKey } from "./history";
-import { Service, StreamingList, StreamingMatch, artistsLabel } from "./streaming";
+import { playlistFolder } from "./downloads.ts";
+import { findByUrl, mediaKey } from "./history.ts";
+import { artistsLabel } from "./streaming.ts";
+import type { AudioFormat, PlaylistEntry, Resolved, SourceAudio } from "./downloads";
+import type { HistoryEntry } from "./history";
+import type { LinkedFolder } from "./linkFolder";
+import type { Service, StreamingList, StreamingMatch } from "./streaming";
 
 /** Una canción en la vista previa, con su casilla. */
 export interface PreviewItem {
@@ -16,6 +20,8 @@ export interface PreviewItem {
   downloaded: HistoryEntry | null;
   topic: boolean;
   source: SourceAudio | null;
+  /** Archivo de esta canción en la carpeta enlazada. */
+  inFolder?: string;
   /** Búsqueda de la versión oficial de YouTube Music (solo canciones sueltas de YouTube). */
   official?: Official;
   /** Canción de Spotify/Tidal y su coincidencia en YouTube Music (la URL es la de la elegida). */
@@ -45,6 +51,8 @@ export interface PreviewGroup {
   follow?: boolean;
   /** Ya estaba guardada. */
   saved?: boolean;
+  /** Carpeta ya descargada en la que seguir guardando (ver linkFolder.ts). */
+  linked?: LinkedFolder;
   /** La lista viene de Spotify o Tidal. */
   service?: Service;
   /** Aviso del servicio (p. ej. que solo se han leído las 100 primeras). */

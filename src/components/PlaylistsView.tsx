@@ -59,7 +59,7 @@ export function PlaylistsView(props: Props) {
       {playlists.length === 0 && (
         <p className="empty">
           Guarda una playlist y la app bajará solo las canciones que se añadan. Vale cualquiera de YouTube, SoundCloud,
-          Spotify, Tidal o Qobuz.
+          Spotify, Tidal o Qobuz. Si ya la tienes descargada, podrás elegir su carpeta y bajar solo lo que falte.
         </p>
       )}
       {playlists.map((p) => (
