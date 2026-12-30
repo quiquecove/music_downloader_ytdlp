@@ -876,6 +876,21 @@ label.follow {
   white-space: nowrap;
 }
 
+.linked-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.linked-folder .hint {
+  margin: 0;
+}
+
+.linked-folder button.link {
+  padding-inline: 0;
+}
+
 button.inline-link {
   padding: 0;
   font-size: inherit;

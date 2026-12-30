@@ -16,7 +16,10 @@ import {
   totalDuration,
   trackArtist,
 } from "../library";
+import { folderName, parentDir } from "../linkFolder";
+import { linksFromInput } from "../links";
 import { FAVORITES, ownCollections } from "../ownPlaylists";
+import { SavedPlaylist, playlistInFolder } from "../playlists";
 import type { OwnPlaylists } from "../useOwnPlaylists";
 import type { Player } from "../usePlayer";
 import { useReorder } from "../useReorder";
@@ -52,9 +55,25 @@ interface Props {
   /** Copia de música al móvil. */
   transfer: Transfer;
   onChooseFolder: () => void;
+  /** Playlists guardadas en «Playlists», para saber qué carpetas ya tienen la suya. */
+  playlists: SavedPlaylist[];
+  /** Se está analizando un enlace. */
+  linking: boolean;
+  /** Enlaza una carpeta con el enlace de su playlist. */
+  onLink: (folder: string, link: string) => void;
 }
 
-export function LibraryView({ dir, version, player, own, transfer, onChooseFolder }: Props) {
+export function LibraryView({
+  dir,
+  version,
+  player,
+  own,
+  transfer,
+  onChooseFolder,
+  playlists,
+  linking,
+  onLink,
+}: Props) {
   const [tracks, setTracks] = useState<Track[] | null>(() => (lastSeen?.dir === dir ? lastSeen.tracks : null));
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -328,6 +347,9 @@ export function LibraryView({ dir, version, player, own, transfer, onChooseFolde
           onEdit={setEditing}
           onBack={() => setOpen(null)}
           onTransfer={() => openTransfer(selected.key)}
+          playlists={playlists}
+          linking={linking}
+          onLink={onLink}
         />
       )}
 
@@ -454,7 +476,7 @@ function CollectionButtons({ collection: g, player, own }: { collection: Collect
   );
 }
 
-interface DetailProps {
+interface DetailProps extends Pick<Props, "playlists" | "linking" | "onLink"> {
   collection: Collection;
   player: Player;
   own: OwnPlaylists;
@@ -463,11 +485,34 @@ interface DetailProps {
   onTransfer: () => void;
 }
 
-function CollectionDetail({ collection: g, player, own, onEdit, onBack, onTransfer }: DetailProps) {
+function CollectionDetail({
+  collection: g,
+  player,
+  own,
+  onEdit,
+  onBack,
+  onTransfer,
+  playlists,
+  linking,
+  onLink,
+}: DetailProps) {
   /** Las playlists propias se pueden editar. */
   const id = g.key.startsWith("p:") ? g.key.slice(2) : null;
   const [renaming, setRenaming] = useState<string | null>(null);
   const empty = g.tracks.length === 0;
+  /** Carpeta en el disco: solo en «Playlists y carpetas». */
+  const folder = g.key.startsWith("f:") && !empty ? parentDir(g.tracks[0].path) : null;
+  const saved = folder ? playlistInFolder(playlists, folder) : undefined;
+  /** Enlace de la playlist que se está escribiendo (null = cerrado). */
+  const [link, setLink] = useState<string | null>(null);
+
+  function submitLink(e: FormEvent) {
+    e.preventDefault();
+    if (!folder || !link) return;
+    onLink(folder, link);
+    setLink(null);
+  }
+
 
   function rename(e: FormEvent) {
     e.preventDefault();
@@ -529,6 +574,17 @@ function CollectionDetail({ collection: g, player, own, onEdit, onBack, onTransf
             <button type="button" className="secondary icon-text" disabled={empty} onClick={onTransfer} title="Copiar a un USB o a una carpeta sincronizada">
               <Icon name="phone" size={16} /> Pasar al móvil
             </button>
+            {folder && !saved && link == null && (
+              <button
+                type="button"
+                className="secondary icon-text"
+                disabled={linking}
+                onClick={() => setLink("")}
+                title="Bajar a esta carpeta solo las canciones que falten de una playlist"
+              >
+                <Icon name="refresh" size={16} /> {linking ? "Analizando…" : "Enlazar con su playlist"}
+              </button>
+            )}
             {id && id !== FAVORITES && (
               <>
                 <button type="button" className="secondary" onClick={() => setRenaming(g.name)}>
@@ -542,6 +598,27 @@ function CollectionDetail({ collection: g, player, own, onEdit, onBack, onTransf
           </div>
         </div>
       </div>
+      {saved && <p className="hint">Enlazada con «{saved.title ?? saved.url}». Se sincroniza en «Playlists».</p>}
+      {folder && link != null && (
+        <form className="toolbar" onSubmit={submitLink}>
+          <input
+            className="grow"
+            type="text"
+            aria-label={`Enlace de la playlist de «${folderName(folder)}»`}
+            placeholder="Enlace de la playlist (YouTube, Spotify, Tidal…)"
+            autoFocus
+            value={link}
+            onChange={(e) => setLink(e.currentTarget.value)}
+            onKeyDown={(e) => e.key === "Escape" && setLink(null)}
+          />
+          <button type="submit" disabled={linking || linksFromInput(link).length !== 1}>
+            Buscar lo que falta
+          </button>
+          <button type="button" className="secondary" onClick={() => setLink(null)}>
+            Cancelar
+          </button>
+        </form>
+      )}
       {empty && (
         <p className="empty">
           {id === FAVORITES

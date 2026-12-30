@@ -71,8 +71,10 @@ import {
   planSync,
   playlistId,
   savePlaylists,
+  savedFolder,
   trackKey,
 } from "./playlists";
+import { linkFolder, numberLinked } from "./linkFolder";
 import { loadSettings, saveSettings } from "./settings";
 import { Theme, applyTheme, loadTheme } from "./theme";
 import { HistoryList } from "./components/HistoryList";
@@ -447,9 +449,10 @@ function App() {
   /**
    * Analiza uno o varios enlaces con yt-dlp (sin descargar) y prepara la vista previa.
    * Un único enlace a una canción nueva va directo a la cola; lo demás pide confirmación.
-   * Con `save` (desde «Playlists») solo valen playlists, y salen marcadas para guardarse.
+   * Con `save` (desde «Playlists») solo valen playlists, y salen marcadas para guardarse. Con
+   * `folder`, además, enlazadas con esa carpeta ya descargada.
    */
-  async function addLinks(text: string, save = false) {
+  async function addLinks(text: string, save = false, folder?: string) {
     const links = linksFromInput(text);
     if (links.length === 0 || !outputDir || resolving) return;
 
@@ -465,7 +468,8 @@ function App() {
           const group = await readLink(key, links[i], cookies);
           if (save && group.kind !== "playlist") throw "Es una canción suelta, no una playlist";
           const saved = latest.current.playlists.some((p) => p.id === playlistId(links[i]));
-          groups[i] = { ...group, url: links[i], saved, follow: group.kind === "playlist" && (save || saved) };
+          const ready = { ...group, url: links[i], saved, follow: group.kind === "playlist" && (save || saved) };
+          groups[i] = folder ? await withFolder(ready, folder) : ready;
         } catch (err) {
           errors.push({ url: links[i], message: String(err) });
         }
@@ -502,6 +506,35 @@ function App() {
     if (save) revealPreview();
     if (current || needsConfirmation(result)) searchOfficials(result.groups, cookies);
     matchStreaming(result.groups, cookies);
+  }
+
+  async function withFolder(group: PreviewGroup, dir: string): Promise<PreviewGroup> {
+    const tracks = await scanLibrary(dir);
+    if (tracks.length === 0) throw `No hay canciones en la carpeta ${dir}`;
+    return linkFolder(group, dir, tracks, latest.current.history);
+  }
+
+  /** Enlaza una playlist de la vista previa con una carpeta que ya tiene canciones suyas. */
+  async function linkPreviewFolder(key: string) {
+    const dir = await open({ directory: true, defaultPath: outputDir || undefined });
+    if (typeof dir !== "string") return;
+    try {
+      const tracks = await scanLibrary(dir);
+      if (tracks.length === 0) throw "No hay canciones en esa carpeta.";
+      const before = previewRef.current?.groups.find((g) => g.key === key);
+      if (!before) return; // Se ha cerrado mientras se leía la carpeta.
+      const link = (g: PreviewGroup) => linkFolder(g, dir, tracks, latest.current.history);
+      const change = (p: Preview | null) =>
+        p && { ...p, groups: p.groups.map((g) => (g.key === key ? link(g) : g)) };
+      previewRef.current = change(previewRef.current); // Ya, sin esperar a que se pinte: lo mira matchStreaming.
+      setPreview(change);
+      // Las que estaban en la carpeta anterior no se habían buscado en YouTube Music.
+      const after = link(before);
+      const again = after.items.map((it, i) => (before.items[i].inFolder && !it.inFolder ? it : null));
+      matchStreaming([after], cookies, (i) => again[i] !== null);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : String(err));
+    }
   }
 
   /** Lee un enlace, de Spotify/Tidal/Qobuz o de cualquier web de yt-dlp. */
@@ -582,7 +615,9 @@ function App() {
       ...p,
       cookies: useCookies,
       errors: [],
-      groups: [{ ...group, url: p.url, folder: p.folder, album: p.album, follow: true, items: left }],
+      groups: [
+        { ...group, url: p.url, folder: p.folder, album: p.album, linked: savedFolder(p), follow: true, items: left },
+      ],
     });
     if (queue.length > 0) enqueue(queue, false);
   }
@@ -609,6 +644,7 @@ function App() {
       url: p.url,
       follow: true,
       saved: true,
+      linked: savedFolder(p),
       items: p.review,
     };
     setPreview((cur) =>
@@ -636,9 +672,9 @@ function App() {
    * Busca en YouTube Music las canciones de Spotify/Tidal, unas pocas a la vez. Si se descarta la
    * vista previa (o el grupo), se deja de buscar.
    */
-  function matchStreaming(groups: PreviewGroup[], cookies: string) {
+  function matchStreaming(groups: PreviewGroup[], cookies: string, only: (index: number) => boolean = () => true) {
     const jobs = groups.flatMap((g) =>
-      g.items.flatMap((item, i) => (item.streaming?.state === "searching" ? [{ key: g.key, i, item }] : [])),
+      g.items.flatMap((item, i) => (item.streaming?.state === "searching" && !item.inFolder && only(i) ? [{ key: g.key, i, item }] : [])),
     );
     if (jobs.length === 0) return;
     const set = (key: string, i: number, fn: (m: StreamingMatch) => StreamingMatch) =>
@@ -646,8 +682,8 @@ function App() {
         (p) =>
           p &&
           updateItem(p, key, i, (it) =>
-            // Si el usuario ya ha elegido una a mano, no se pisa.
-            it.streaming && it.streaming.state === "searching" ? setStreamingMatch(it, fn(it.streaming), history) : it,
+            // Si el usuario ya ha elegido una a mano, o ha enlazado una carpeta que la tiene, no se pisa.
+            it.streaming && it.streaming.state === "searching" && !it.inFolder ? setStreamingMatch(it, fn(it.streaming), history) : it,
           ),
       );
     let next = 0;
@@ -655,6 +691,8 @@ function App() {
       while (next < jobs.length) {
         const { key, i, item } = jobs[next++];
         if (closedGroups.current.has(key)) continue;
+        // Mientras tanto se ha enlazado una carpeta en la que ya está.
+        if (previewRef.current?.groups.find((g) => g.key === key)?.items[i]?.inFolder) continue;
         try {
           const result = await matchTrack(item.streaming!.track, cookies);
           set(key, i, (m) => applyMatch(m, result));
@@ -672,7 +710,7 @@ function App() {
     if (!preview || !group) return;
     const { cookies } = preview;
     const set = (i: number, fn: (m: StreamingMatch) => StreamingMatch) =>
-      setPreview((p) => p && updateItem(p, key, i, (it) => setStreamingMatch(it, fn(it.streaming!), history)));
+      setPreview((p) => p && updateItem(p, key, i, (it) => (it.inFolder ? it : setStreamingMatch(it, fn(it.streaming!), history))));
     const jobs = indexes.flatMap((i) => {
       const m = group.items[i].streaming;
       return m ? [{ i, track: m.track, failed: m.state === "error" }] : [];
@@ -736,8 +774,12 @@ function App() {
   }
 
   function toDownloads(p: Preview): Download[] {
-    return p.groups.flatMap((g) =>
-      g.items
+    return p.groups.flatMap((g) => {
+      const format = g.linked?.format ?? p.format;
+      const outputDir = g.linked?.dir ?? p.outputDir;
+      const organize = g.linked ? g.linked.organize : p.organize;
+      const ownDir = !!g.linked;
+      return g.items
         .filter((i) => i.checked)
         .map((i) => {
           const s = i.streaming;
@@ -749,19 +791,20 @@ function App() {
               title: t.title,
               artist: i.artist,
               thumbnail: t.cover ?? s.chosen?.thumbnail ?? g.thumbnail,
-              organize: p.organize,
+              organize,
               tags: toTags(t),
               cover: t.cover,
               song: { artist: i.artist ?? "", title: t.title, duration: t.duration },
               // MusicBrainz solo hace falta si el servicio no da el álbum (Spotify sin claves).
               lookup:
-                p.musicbrainz && !isVideo(p.format) && !t.album
+                p.musicbrainz && !isVideo(format) && !t.album
                   ? lookupQuery({ ...i, topic: true, artist: t.artists[0] ?? null })
                   : null,
-              format: p.format,
-              outputDir: p.outputDir,
+              format,
+              outputDir,
               cookies: p.cookies,
               playlist: g.folder,
+              ownDir,
               index: i.index,
               album: g.album,
               sync,
@@ -772,20 +815,21 @@ function App() {
             title: i.title,
             artist: i.artist,
             thumbnail: i.thumbnail ?? g.thumbnail,
-            source: sourceLabel(chosenSource(i.source, p.format, avoidOpus)),
-            organize: p.organize,
-            lookup: p.musicbrainz && !isVideo(p.format) ? lookupQuery(i) : null,
+            source: sourceLabel(chosenSource(i.source, format, avoidOpus)),
+            organize,
+            lookup: p.musicbrainz && !isVideo(format) ? lookupQuery(i) : null,
             song: lookupQuery(i),
-            format: p.format,
-            outputDir: p.outputDir,
+            format,
+            outputDir,
             cookies: p.cookies,
             playlist: g.folder,
+              ownDir,
             index: i.index,
             album: g.album,
             sync,
           });
-        }),
-    );
+        });
+    });
   }
 
   /**
@@ -822,9 +866,10 @@ function App() {
 
   function confirmPreview() {
     if (!preview) return;
-    const followed = preview.groups.filter((g) => g.follow && g.url);
-    if (followed.length > 0) setPlaylists((list) => followed.reduce((l, g) => follow(l, g, preview), list));
-    const items = toDownloads(preview);
+    const ready = { ...preview, groups: preview.groups.map(numberLinked) };
+    const followed = ready.groups.filter((g) => g.follow && g.url);
+    if (followed.length > 0) setPlaylists((list) => followed.reduce((l, g) => follow(l, g, ready), list));
+    const items = toDownloads(ready);
     keepUnresolved(preview);
     if (items.length > 0) enqueue(items);
     else if (followed.length > 0) showView("playlists");
@@ -1171,6 +1216,7 @@ function App() {
               onChange={setPreview}
               onConfirm={confirmPreview}
               onSearchVideos={searchVideos}
+              onLinkFolder={linkPreviewFolder}
               onDiscard={closePreview}
             />
           )}
@@ -1220,6 +1266,9 @@ function App() {
               own={own}
               transfer={transfer}
               onChooseFolder={chooseLibraryFolder}
+              playlists={playlists}
+              linking={!!resolving}
+              onLink={(folder, link) => addLinks(link, true, folder)}
             />
           )}
 
