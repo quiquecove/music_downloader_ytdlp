@@ -49,7 +49,7 @@ class YtDlpTest {
     @Test
     fun `explica los errores`() {
         assertEquals("El vídeo es privado", YtDlpParser.errorMessage("WARNING: x\nERROR: [youtube] abc-1: Private video. Sign in"))
-        assertEquals("Algo raro", YtDlpParser.errorMessage("ERROR: [youtube] abc-1: Algo raro\n"))
+        assertEquals("Algo raro", YtDlpParser.errorMessage("ERROR: [youtube] abc-1: Algo raro; please report this issue on https://x\n"))
         assertEquals("yt-dlp ha fallado sin decir por qué", YtDlpParser.errorMessage(""))
     }
 

@@ -96,14 +96,16 @@ jobs:
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-      - run: ./gradlew assembleDebug
+      - name: Control, yt-dlp normal contra YouTube desde esta misma máquina
+        run: curl -sLo /tmp/yt-dlp https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp && python3 /tmp/yt-dlp --js-runtimes node -F 'https://music.youtube.com/watch?v=TiebZllW8As' 2>&1 | sed 's/^/CONTROL /' || true
+      - run: ./gradlew assembleRelease
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
           profile: pixel_6
           working-directory: android
-          script: pip install -q pillow && adb install app/build/outputs/apk/debug/app-x86_64-debug.apk && python3 ../.github/walk.py capturas https://soundcloud.com/the-concept-band/sets/the-royal-concept-ep
+          script: pip install -q pillow && adb install app/build/outputs/apk/release/app-x86_64-release.apk && python3 ../.github/walk.py capturas https://soundcloud.com/the-concept-band/sets/the-royal-concept-ep
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: capturas, path: android/capturas }

@@ -62,6 +62,7 @@ object YtDlpParser {
         val text = raw.replace(Regex("""^\[[^\]]+]\s*(?:[\w-]+:\s*)?"""), "")
         val known = listOf(
             "Sign in to confirm you" to "YouTube pide iniciar sesión para comprobar que no eres un robot. Prueba más tarde o con otra red",
+            "Failed to extract any player response" to "YouTube ha rechazado la petición. Prueba con otra red o actualiza yt-dlp en Ajustes",
             "DRM protected" to "Está protegida con DRM y no se puede descargar",
             "Private video" to "El vídeo es privado",
             "Video unavailable" to "El vídeo ya no está disponible",
@@ -70,7 +71,7 @@ object YtDlpParser {
             "Unable to download webpage" to "No se ha podido abrir la página. Comprueba la conexión",
             "HTTP Error 403" to "La web ha rechazado la descarga. Actualiza yt-dlp en Ajustes y reintenta",
         )
-        return known.firstOrNull { raw.contains(it.first, ignoreCase = true) }?.second ?: text.take(300)
+        return known.firstOrNull { raw.contains(it.first, ignoreCase = true) }?.second ?: text.substringBefore("; please report this issue").take(300)
     }
 }
 

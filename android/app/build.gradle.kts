@@ -34,8 +34,9 @@ android {
 
     buildTypes {
         release {
-            // youtubedl-android usa reflexión (Jackson); lo que pesa son yt-dlp y ffmpeg, no el código.
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName(if (keystore != null) "release" else "debug")
         }
     }
