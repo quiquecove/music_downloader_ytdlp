@@ -1,8 +1,8 @@
 //! Playlists, álbumes y canciones de Spotify, Tidal y Qobuz: solo se leen sus datos (títulos, artistas,
 //! álbum, carátula). El audio no sale de ahí: cada canción se busca en YouTube Music (ver `matcher.rs`).
 //!
-//! - Spotify: con un client ID/secret del usuario se usa la Web API. Sin claves, o si Spotify no da
-//!   acceso (las playlists editoriales no se pueden leer con apps nuevas), se lee la página pública
+//! - Spotify: con un client ID/secret del usuario se usa la Web API. Sin claves, si Spotify no las
+//!   acepta o si no da acceso (las playlists editoriales no se pueden leer con apps nuevas), se lee la página pública
 //!   del reproductor incrustado, que trae título, artistas y duración de hasta 100 canciones.
 //! - Tidal: su API oficial (openapi.tidal.com) con un client ID/secret gratuito de developer.tidal.com.
 //! - Qobuz: la página pública, abierta en una ventana (ver `qobuz.rs`).
@@ -175,6 +175,14 @@ struct HttpError {
 }
 
 type Http<T> = Result<T, HttpError>;
+
+/// Dónde se ponen las claves de las APIs (ver `InfoView.tsx`).
+const KEYS_PLACE: &str = "Información › Playlists de Spotify, Tidal y Qobuz";
+
+/// Al pedir el token, 400 (`invalid_client`) o 401 quieren decir que las claves no valen.
+fn rejects_keys(e: &HttpError) -> bool {
+    matches!(e.status, Some(400 | 401))
+}
 
 fn read(resp: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Http<String> {
     let mut resp = resp.map_err(|e| HttpError {
@@ -377,8 +385,28 @@ pub fn spotify_playlist_page(page: &Value) -> (Vec<Track>, Option<String>) {
     (tracks, s(page, "next"))
 }
 
-fn spotify_api(link: &Link, id: &str, secret: &str) -> Http<List> {
-    let token = client_token("https://accounts.spotify.com/api/token", id, secret)?;
+/// Por qué no se ha podido usar la Web API de Spotify.
+enum SpotifyApiError {
+    /// Spotify no acepta el client ID/secret.
+    Keys,
+    Other(String),
+}
+
+impl From<HttpError> for SpotifyApiError {
+    fn from(e: HttpError) -> Self {
+        Self::Other(e.message)
+    }
+}
+
+fn spotify_api(link: &Link, id: &str, secret: &str) -> Result<List, SpotifyApiError> {
+    let token =
+        client_token("https://accounts.spotify.com/api/token", id, secret).map_err(|e| {
+            if rejects_keys(&e) {
+                SpotifyApiError::Keys
+            } else {
+                e.into()
+            }
+        })?;
     let auth = format!("Bearer {token}");
     let headers = [("Authorization", auth.as_str())];
     let get = |url: &str| get_json(url, &headers);
@@ -532,7 +560,7 @@ pub fn spotify_embed(html: &str, kind: Kind) -> Result<List, String> {
         return Err("La lista está vacía o es privada".into());
     }
     let note = (kind != Kind::Track && tracks.len() >= 100).then(|| {
-        "Sin claves de la API de Spotify solo se pueden leer las 100 primeras canciones.".into()
+        "Sin claves válidas de la API de Spotify solo se pueden leer las 100 primeras canciones.".into()
     });
     Ok(List {
         service: Service::Spotify,
@@ -544,45 +572,66 @@ pub fn spotify_embed(html: &str, kind: Kind) -> Result<List, String> {
     })
 }
 
-fn spotify(link: &Link, creds: &Credentials) -> Result<List, String> {
-    let mut api_error = None;
-    if let Some((id, secret)) = pair(&creds.spotify_id, &creds.spotify_secret) {
-        match spotify_api(link, &id, &secret) {
-            Ok(list) if !list.tracks.is_empty() => return Ok(list),
-            Ok(_) => api_error = Some("la API no devuelve canciones".to_string()),
-            Err(e) if e.status == Some(400) || e.status == Some(401) => {
-                return Err(format!(
-                    "Spotify no acepta el client ID/secret de Ajustes ({})",
-                    e.message
-                ));
-            }
-            Err(e) => api_error = Some(e.message),
-        }
-    }
+fn spotify_page(link: &Link) -> Result<String, String> {
     let url = format!(
         "https://open.spotify.com/embed/{}/{}",
         link.kind.as_str(),
         link.id
     );
-    let html = read(
+    read(
         agent()
             .get(&url)
             .header("User-Agent", BROWSER_UA)
             .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
             .call(),
     )
-    .map_err(|e| format!("No se ha podido abrir Spotify: {}", e.message))?;
-    let mut list = spotify_embed(&html, link.kind)?;
-    if let Some(err) = api_error {
-        let extra = format!(
+    .map_err(|e| format!("No se ha podido abrir Spotify: {}", e.message))
+}
+
+fn spotify(link: &Link, creds: &Credentials) -> Result<List, String> {
+    spotify_from(link, creds, spotify_api, spotify_page)
+}
+
+/// Lee con la API si hay claves; si no las hay o la API falla, con la página pública. Un fallo de
+/// la API no impide descargar: queda como aviso en la lista.
+fn spotify_from(
+    link: &Link,
+    creds: &Credentials,
+    api: impl Fn(&Link, &str, &str) -> Result<List, SpotifyApiError>,
+    page: impl Fn(&Link) -> Result<String, String>,
+) -> Result<List, String> {
+    let api_error = match pair(&creds.spotify_id, &creds.spotify_secret) {
+        None => None,
+        Some((id, secret)) => match api(link, &id, &secret) {
+            Ok(list) if !list.tracks.is_empty() => return Ok(list),
+            Ok(_) => Some(SpotifyApiError::Other(
+                "la API no devuelve canciones".into(),
+            )),
+            Err(e) => Some(e),
+        },
+    };
+    let mut list = page(link).and_then(|html| spotify_embed(&html, link.kind));
+    let warning = match api_error {
+        None => return list,
+        Some(SpotifyApiError::Keys) => {
+            let keys = format!(
+                "Spotify no acepta tu client ID o secret: vuelve a copiarlos, o borra los dos, en {KEYS_PLACE}."
+            );
+            // Si tampoco se puede leer la página pública, se dicen las dos cosas.
+            list = list.map_err(|e| format!("{e}. {keys}"));
+            format!("{keys} Mientras tanto, se ha leído la página pública.")
+        }
+        Some(SpotifyApiError::Other(err)) => format!(
             "La API de Spotify no ha dado acceso a esta lista ({err}); se ha leído la página pública."
-        );
-        list.note = Some(match list.note {
-            Some(n) => format!("{extra} {n}"),
-            None => extra,
+        ),
+    };
+    list.map(|mut l| {
+        l.note = Some(match l.note {
+            Some(n) => format!("{warning} {n}"),
+            None => warning,
         });
-    }
-    Ok(list)
+        l
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -723,12 +772,22 @@ fn encode(text: &str) -> String {
 }
 
 fn tidal(link: &Link, creds: &Credentials, country: &str) -> Result<List, String> {
-    let (id, secret) = pair(&creds.tidal_id, &creds.tidal_secret).ok_or(
-        "Para leer Tidal hace falta un client ID y secret (gratis en developer.tidal.com). \
-         Ponlos en Información › Playlists de Spotify, Tidal y Qobuz.",
-    )?;
-    let token = client_token("https://auth.tidal.com/v1/oauth2/token", &id, &secret)
-        .map_err(|e| format!("Tidal no acepta el client ID/secret ({})", e.message))?;
+    let (id, secret) = pair(&creds.tidal_id, &creds.tidal_secret).ok_or_else(|| {
+        format!(
+            "Para leer Tidal hace falta un client ID y secret (gratis en developer.tidal.com). \
+             Ponlos en {KEYS_PLACE}."
+        )
+    })?;
+    let token =
+        client_token("https://auth.tidal.com/v1/oauth2/token", &id, &secret).map_err(|e| {
+            if rejects_keys(&e) {
+                format!(
+                    "Tidal no acepta tu client ID o secret: vuelve a copiarlos en {KEYS_PLACE}."
+                )
+            } else {
+                format!("Tidal: {}", e.message)
+            }
+        })?;
     let auth = format!("Bearer {token}");
     let headers = [
         ("Authorization", auth.as_str()),
@@ -1006,6 +1065,67 @@ mod tests {
         let pl = spotify_embed(&html.replace("\"album\"", "\"playlist\""), Kind::Playlist).unwrap();
         assert_eq!(pl.tracks[0].album, None);
         assert!(spotify_embed("<html></html>", Kind::Playlist).is_err());
+    }
+
+    const EMBED: &str = r#"<script id="__NEXT_DATA__" type="application/json">
+        {"props":{"pageProps":{"state":{"data":{"entity":{"name":"Mix","trackList":[
+          {"title":"Tusa","subtitle":"KAROL G, Nicki Minaj","duration":200960}]}}}}}}</script>"#;
+
+    fn spotify_with(
+        api: Result<List, SpotifyApiError>,
+        page: Result<&str, &str>,
+    ) -> Result<List, String> {
+        let link = parse_link("https://open.spotify.com/playlist/abc").unwrap();
+        let creds = Credentials {
+            spotify_id: Some("id".into()),
+            spotify_secret: Some("secret".into()),
+            ..Default::default()
+        };
+        let api = std::cell::Cell::new(Some(api));
+        spotify_from(
+            &link,
+            &creds,
+            |_, _, _| api.take().unwrap(),
+            |_| page.map(String::from).map_err(String::from),
+        )
+    }
+
+    #[test]
+    fn rejected_spotify_keys_fall_back_to_public_page() {
+        let list = spotify_with(Err(SpotifyApiError::Keys), Ok(EMBED)).unwrap();
+        assert_eq!(list.tracks[0].title, "Tusa");
+        let note = list.note.unwrap();
+        assert!(note.contains("no acepta tu client ID o secret"), "{note}");
+        assert!(note.contains(KEYS_PLACE), "{note}");
+
+        // Si la página tampoco se puede leer, el error cuenta las dos cosas.
+        let err = spotify_with(Err(SpotifyApiError::Keys), Err("Sin conexión")).unwrap_err();
+        assert!(
+            err.contains("Sin conexión") && err.contains(KEYS_PLACE),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn other_spotify_api_errors_do_not_blame_the_keys() {
+        let list = spotify_with(Err(SpotifyApiError::Other("HTTP 404".into())), Ok(EMBED)).unwrap();
+        let note = list.note.unwrap();
+        assert!(
+            note.contains("HTTP 404") && !note.contains(KEYS_PLACE),
+            "{note}"
+        );
+    }
+
+    #[test]
+    fn token_errors_tell_rejected_keys_apart() {
+        let status = |status| HttpError {
+            status,
+            message: String::new(),
+        };
+        assert!(rejects_keys(&status(Some(400))));
+        assert!(rejects_keys(&status(Some(401))));
+        assert!(!rejects_keys(&status(Some(503))));
+        assert!(!rejects_keys(&status(None)));
     }
 
     #[test]
