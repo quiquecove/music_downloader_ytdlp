@@ -43,7 +43,7 @@ class DownloadTest {
                         socket.use {
                             val request = it.getInputStream().bufferedReader()
                             val (method, path) = request.readLine().split(' ')
-                            while (request.readLine().isNotEmpty()) Unit
+                            do { val header = request.readLine() } while (!header.isNullOrEmpty())
                             val name = path.trim('/')
                             val (type, body) = if (name.startsWith("pagina-")) {
                                 "text/html; charset=utf-8" to page(name.removePrefix("pagina-")).toByteArray()
