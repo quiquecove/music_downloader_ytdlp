@@ -19,6 +19,11 @@ Stack: [Tauri 2](https://v2.tauri.app) + React + TypeScript. La app lleva dentro
 - Las [dependencias de sistema de Tauri](https://v2.tauri.app/start/prerequisites/) para tu SO
   (en Windows, WebView2 y las Build Tools de Visual Studio; en macOS, Xcode Command Line Tools)
 
+## App de Android
+
+Está en [`android/`](android/README.md): una app nativa aparte (Kotlin + Jetpack Compose) con el
+mismo yt-dlp y las mismas opciones de descarga. No comparte código con la de escritorio.
+
 ## Puesta en marcha
 
 ```bash

@@ -9,7 +9,9 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  # La app de Android tiene su propio workflow (android.yml).
   pull_request:
+    paths-ignore: ["android/**", ".github/workflows/android.yml"]
   workflow_dispatch:
 
 concurrency:
