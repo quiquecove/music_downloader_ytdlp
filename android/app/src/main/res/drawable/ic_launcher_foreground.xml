@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- La nota y la flecha de assets/icon.svg, dentro de la zona segura del icono adaptable. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <group
+        android:pivotX="512"
+        android:pivotY="512"
+        android:scaleX="0.8"
+        android:scaleY="0.8">
+        <group
+            android:scaleX="0.82"
+            android:scaleY="0.82"
+            android:translateX="97.9"
+            android:translateY="52.8">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M420 300 L700 248 V560 h-60 V352 L480 382 V620 h-60 Z" />
+            <group android:pivotX="390" android:pivotY="626" android:rotation="-20">
+                <path
+                    android:fillColor="#FFFFFF"
+                    android:pathData="M304 626 a86 66 0 1 0 172 0 a86 66 0 1 0 -172 0 Z" />
+            </group>
+            <group android:pivotX="610" android:pivotY="566" android:rotation="-20">
+                <path
+                    android:fillColor="#FFFFFF"
+                    android:pathData="M524 566 a86 66 0 1 0 172 0 a86 66 0 1 0 -172 0 Z" />
+            </group>
+        </group>
+        <path
+            android:pathData="M512 668 V790 M446 728 L512 794 L578 728"
+            android:strokeWidth="44"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>
