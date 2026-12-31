@@ -67,4 +67,4 @@ for f in sorted(glob.glob(OUT + "/*.png")):
     i = Image.open(f).convert("RGB"); b = io.BytesIO(); i.resize((720, i.height*720//i.width), Image.LANCZOS).save(b, "JPEG", quality=80)
     e = base64.b64encode(b.getvalue()).decode()
     for k in range(0, len(e), 3000): print("IMG", os.path.basename(f), e[k:k+3000])
-print(subprocess.run("adb logcat -d | grep -E 'YtDlpEngine|DownloadManager|DownloadService|AndroidRuntime: (FATAL|Process|java)|ANR in' | tail -60", shell=True, capture_output=True, text=True).stdout)
+print(subprocess.run("adb logcat -d | grep -E 'YtDlpEngine|DownloadManager|DownloadService|AndroidRuntime: (FATAL|Process|java|Caused|.*at com.quique)|ANR in' | tail -60", shell=True, capture_output=True, text=True).stdout)
