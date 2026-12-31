@@ -145,6 +145,13 @@ class DownloadManager(
                         when (p) {
                             is Progress.Downloading -> it.copy(progress = p.fraction, processing = false)
                             Progress.Processing -> it.copy(processing = true)
+                            is Progress.Info -> it.copy(
+                                track = it.track.copy(
+                                    title = p.title,
+                                    artist = p.artist ?: it.track.artist,
+                                    thumbnail = it.track.thumbnail ?: p.thumbnail,
+                                ),
+                            )
                         }
                     }
                 }

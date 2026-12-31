@@ -85,7 +85,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun openShared(text: String) {
         show(Tab.SEARCH)
         // YouTube y otras apps comparten "Título\nhttps://…": sobra el título.
-        _query.value = extractUrls(text).joinToString("\n").ifEmpty { text.trim() }
+        _query.value = extractUrls(text).joinToString(" ").ifEmpty { text.trim() }
         search()
     }
 

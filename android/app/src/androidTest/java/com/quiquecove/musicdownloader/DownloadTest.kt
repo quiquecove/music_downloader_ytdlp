@@ -74,11 +74,13 @@ class DownloadTest {
         clean()
     }
 
-    private fun clean() = runBlocking(Dispatchers.Main) {
-        app.downloads.jobs.value.forEach { app.downloads.remove(it.id) }
-        app.library.songs.value.orEmpty().filter { it.folder == FOLDER }.forEach {
+    private fun clean() = runBlocking {
+        withContext(Dispatchers.Main) { app.downloads.jobs.value.forEach { app.downloads.remove(it.id) } }
+        app.library.songs.first { it != null }.orEmpty().filter { it.folder == FOLDER }.forEach {
             app.contentResolver.delete(it.uri, null, null)
         }
+        withTimeout(TIMEOUT) { app.library.songs.first { list -> list.orEmpty().none { it.folder == FOLDER } } }
+        Unit
     }
 
     @Test
@@ -104,11 +106,13 @@ class DownloadTest {
         val job = app.downloads.jobs.value.single()
         assertNull(job.error)
         assertEquals(Status.DONE, job.status)
+        assertEquals("Canción de prueba (1)", job.track.title)
 
         val song = withTimeout(TIMEOUT) {
             app.library.songs.first { list -> list.orEmpty().any { it.folder == FOLDER } }!!.single { it.folder == FOLDER }
         }
-        assertEquals("Canción de prueba", song.title)
+        // El "(1)" lo pone yt-dlp a los audios que encuentra en una página cualquiera.
+        assertEquals("Canción de prueba (1)", song.title)
         assertEquals("Grupo Ñ", song.artist)
         assertEquals(7, song.track)
         assertEquals(mime, app.contentResolver.getType(song.uri))

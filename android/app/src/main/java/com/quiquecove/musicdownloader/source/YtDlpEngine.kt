@@ -7,6 +7,8 @@ import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLException
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +31,11 @@ import kotlinx.coroutines.withContext
 class YtDlpEngine(private val context: Context) {
     private val prefs = context.getSharedPreferences("engine", Context.MODE_PRIVATE)
     private val lock = Mutex()
+
+    /** Donde lo deja y lo busca la librería. */
+    private val updater = YtDlpUpdater(
+        File(context.noBackupFilesDir, "${YoutubeDL.baseName}/${YoutubeDL.ytdlpDirName}/${YoutubeDL.ytdlpBin}"),
+    )
     private var initialized = false
     private var active = 0
 
@@ -44,7 +51,7 @@ class YtDlpEngine(private val context: Context) {
         if (due && active == 0) {
             try {
                 update()
-            } catch (e: YoutubeDLException) {
+            } catch (e: IOException) {
                 Log.w(TAG, "No se pudo actualizar yt-dlp", e)
             }
         }
@@ -60,15 +67,14 @@ class YtDlpEngine(private val context: Context) {
                 throw SourceException("No se ha podido preparar yt-dlp. ¿Queda espacio en el móvil?", e)
             }
             initialized = true
+            _version.value = updater.version()
         }
-        _version.value = YoutubeDL.getInstance().versionName(context) ?: YoutubeDL.getInstance().version(context)
     }
 
     private suspend fun update() = withContext(Dispatchers.IO) {
         prefs.edit { putLong(TRIED, System.currentTimeMillis()) }
-        YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
+        if (updater.update()) _version.value = updater.version()
         prefs.edit { putLong(UPDATED, System.currentTimeMillis()) }
-        _version.value = YoutubeDL.getInstance().versionName(context) ?: YoutubeDL.getInstance().version(context)
     }
 
     /** Actualiza ahora, a petición del usuario. */
@@ -77,7 +83,7 @@ class YtDlpEngine(private val context: Context) {
         prepare()
         try {
             update()
-        } catch (e: YoutubeDLException) {
+        } catch (e: IOException) {
             throw SourceException("No se ha podido actualizar yt-dlp. Comprueba la conexión", e)
         }
     }

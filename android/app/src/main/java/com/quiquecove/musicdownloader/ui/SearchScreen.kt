@@ -52,7 +52,8 @@ fun SearchScreen(model: AppViewModel) {
             trailingIcon = {
                 if (query.isNotEmpty()) IconButton(onClick = model::clearSearch) { Icon(Icons.Close, "Borrar") }
             },
-            maxLines = 3,
+            // Con varias líneas, el teclado cambia «Buscar» por un salto de línea.
+            singleLine = true,
             shape = RoundedCornerShape(16.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = {

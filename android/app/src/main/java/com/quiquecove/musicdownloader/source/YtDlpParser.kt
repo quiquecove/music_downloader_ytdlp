@@ -32,7 +32,7 @@ object YtDlpParser {
 
     private fun track(v: JSONObject, url: String, index: Int?) = Track(
         url = url,
-        title = v.text("title") ?: url,
+        title = v.text("title") ?: titleFromUrl(url),
         artist = listOf("artist", "creator", "channel", "uploader").firstNotNullOfOrNull { v.text(it) }
             ?.removeSuffix(" - Topic"),
         album = v.text("album"),
@@ -40,6 +40,10 @@ object YtDlpParser {
         duration = v.optDouble("duration").takeIf { !it.isNaN() && it > 0 }?.toInt(),
         index = index,
     )
+
+    /** Hasta que se descargue y se sepa el de verdad: ".../world-on-fire-1" es "world on fire 1". */
+    private fun titleFromUrl(url: String) = url.substringBefore('?').trimEnd('/').substringAfterLast('/')
+        .replace('-', ' ').replace('_', ' ').ifBlank { url }
 
     /** La miniatura más grande. En las playlists solo viene la lista. */
     private fun thumbnail(v: JSONObject): String? {
@@ -58,6 +62,7 @@ object YtDlpParser {
         val text = raw.replace(Regex("""^\[[^\]]+]\s*(?:[\w-]+:\s*)?"""), "")
         val known = listOf(
             "Sign in to confirm you" to "YouTube pide iniciar sesión para comprobar que no eres un robot. Prueba más tarde o con otra red",
+            "DRM protected" to "Está protegida con DRM y no se puede descargar",
             "Private video" to "El vídeo es privado",
             "Video unavailable" to "El vídeo ya no está disponible",
             "not available in your country" to "No está disponible en tu país",

@@ -30,11 +30,12 @@ class YtDlpTest {
         val json = """{"_type":"playlist","id":"OLAK5uy_x","title":"Album - Disco","entries":[
             {"url":"u1","title":"Uno","thumbnails":[{"url":"s","width":60},{"url":"l","width":300}]},
             null,
-            {"url":"u3","title":"Tres","playlist_index":3}]}"""
+            {"url":"https://s/world-on-fire?x=1","playlist_index":3}]}"""
         val playlist = YtDlpParser.parse("x", json) as Resolved.Playlist
         assertEquals("Disco", playlist.title)
         assertTrue(playlist.album)
         assertEquals(listOf(1, 3), playlist.tracks.map { it.index })
+        assertEquals("world on fire", playlist.tracks[1].title)
         assertEquals("l", playlist.tracks[0].thumbnail)
     }
 
@@ -58,6 +59,10 @@ class YtDlpTest {
         assertEquals(Progress.Downloading(0.25f), YtDlpArgs.progress("MDL_PROGRESS|50|NA|200.0"))
         assertEquals(Progress.Downloading(null), YtDlpArgs.progress("MDL_PROGRESS|50|NA|NA"))
         assertEquals(Progress.Processing, YtDlpArgs.progress("MDL_POST|ExtractAudio"))
+        assertEquals(
+            Progress.Info("Tema", "Canal", null),
+            YtDlpArgs.progress("""MDL_INFO|{"title": "Tema", "artist": null, "uploader": "Canal"}"""),
+        )
         assertNull(YtDlpArgs.progress("[download] Destination: x"))
     }
 

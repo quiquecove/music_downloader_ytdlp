@@ -1,9 +1,13 @@
 package com.quiquecove.musicdownloader.source
 
+import org.json.JSONException
+import org.json.JSONObject
+
 /** Opciones de yt-dlp. Son las mismas que usa la app de escritorio (`src-tauri/src/download.rs`). */
 object YtDlpArgs {
     private const val PROGRESS = "MDL_PROGRESS|"
     private const val POSTPROCESS = "MDL_POST|"
+    private const val INFO = "MDL_INFO|"
 
     /** Marca que se antepone al título cuando ya hay artista, para que no se vuelva a partir. */
     private const val HAS_ARTIST = "MDL_HAS_ARTIST"
@@ -13,12 +17,14 @@ object YtDlpArgs {
         """(?i)\s*[\(\[](?:official\s+)?(?:music\s+)?(?:video|audio|visuali[sz]er|lyrics?|lyric\s+video|letra|videoclip|video\s+oficial|audio\s+oficial|clip\s+oficial|hd|hq|4k)(?:\s+remaster(?:ed)?)?(?:\s+oficial)?[\)\]]"""
 
     fun download(request: DownloadRequest, workDir: String): List<String> = buildList {
-        addAll(listOf("--newline", "--progress", "--no-playlist", "--no-mtime"))
+        addAll(listOf("--newline", "--progress", "--no-simulate", "--no-playlist", "--no-mtime"))
         addAll(listOf("-P", workDir, "-o", template(request), "--trim-filenames", "150"))
         add("--progress-template")
         add("download:$PROGRESS%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s")
         add("--progress-template")
         add("postprocess:$POSTPROCESS%(progress.postprocessor)s")
+
+        addAll(listOf("--print", "before_dl:$INFO%(.{title,artist,uploader,thumbnail})j"))
 
         val (selector, format) = when (request.preset) {
             // Sin Opus ni Dolby, y si la web solo da Opus, a MP3.
@@ -61,10 +67,18 @@ object YtDlpArgs {
     fun progress(line: String): Progress? {
         val text = line.trim()
         if (text.startsWith(POSTPROCESS)) return Progress.Processing
+        if (text.startsWith(INFO)) return info(text.removePrefix(INFO))
         if (!text.startsWith(PROGRESS)) return null
         val (done, total, estimate) = (text.removePrefix(PROGRESS).split('|').map { it.toDoubleOrNull() } + List(3) { null })
         val size = total ?: estimate
         val fraction = if (done != null && size != null && size > 0) (done / size).toFloat().coerceIn(0f, 1f) else null
         return Progress.Downloading(fraction)
+    }
+
+    private fun info(json: String): Progress? = try {
+        val v = JSONObject(json)
+        v.text("title")?.let { Progress.Info(it, v.text("artist") ?: v.text("uploader"), v.text("thumbnail")) }
+    } catch (_: JSONException) {
+        null
     }
 }

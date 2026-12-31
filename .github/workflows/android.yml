@@ -103,7 +103,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           working-directory: android
-          script: adb install app/build/outputs/apk/debug/app-x86_64-debug.apk && python3 ../.github/walk.py capturas https://soundcloud.com/the-concept-band/sets/the-royal-concept-ep
+          script: pip install -q pillow && adb install app/build/outputs/apk/debug/app-x86_64-debug.apk && python3 ../.github/walk.py capturas https://soundcloud.com/the-concept-band/sets/the-royal-concept-ep
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: capturas, path: android/capturas }

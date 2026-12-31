@@ -37,6 +37,9 @@ sealed interface Progress {
     /** De 0 a 1, o null si no se sabe el tamaño. */
     data class Downloading(val fraction: Float?) : Progress
     data object Processing : Progress
+
+    /** Lo que se sabe de la canción al abrirla. Algunas webs no lo dicen en la lista de la playlist. */
+    data class Info(val title: String, val artist: String?, val thumbnail: String?) : Progress
 }
 
 /** Error con un mensaje que se le puede enseñar al usuario. */

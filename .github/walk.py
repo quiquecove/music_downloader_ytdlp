@@ -62,4 +62,9 @@ if tap("^Reproducir$", t=10):
     sh("cmd", "statusbar", "expand-notifications"); time.sleep(2); shot("18-notificacion-musica"); sh("cmd", "statusbar", "collapse")
 sh("cmd", "uimode", "night", "yes"); sh("am", "start", "-n", f"{APP}/.MainActivity"); time.sleep(3); shot("19-oscuro")
 sh("am", "start", "-W", "-a", "android.intent.action.SEND", "-t", "text/plain", "--es", "android.intent.extra.TEXT", "https://open.spotify.com/playlist/x", "-n", f"{APP}/.MainActivity"); time.sleep(3); shot("20-spotify")
-print(subprocess.run("adb logcat -d | grep -E 'YtDlpEngine|DownloadManager|DownloadService|AndroidRuntime|ANR in' | tail -60", shell=True, capture_output=True, text=True).stdout)
+from PIL import Image; import glob, io, base64
+for f in sorted(glob.glob(OUT + "/*.png")):
+    i = Image.open(f).convert("RGB"); b = io.BytesIO(); i.resize((720, i.height*720//i.width), Image.LANCZOS).save(b, "JPEG", quality=80)
+    e = base64.b64encode(b.getvalue()).decode()
+    for k in range(0, len(e), 3000): print("IMG", os.path.basename(f), e[k:k+3000])
+print(subprocess.run("adb logcat -d | grep -E 'YtDlpEngine|DownloadManager|DownloadService|AndroidRuntime: (FATAL|Process|java)|ANR in' | tail -60", shell=True, capture_output=True, text=True).stdout)
